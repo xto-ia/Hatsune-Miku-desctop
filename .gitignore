@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# Testing / tooling
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Heavy raw 3D source models & Blender working files (rendered sprites go in assets/)
+raw_models/
+*.blend
+*.blend1
+*.pmx
+*.pmd
+*.vrm
+*.fbx
+*.vmd
+
+# Local user config
+config.json

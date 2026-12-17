@@ -1,0 +1,18 @@
+{
+  "greet": [
+    "greet_1.wav",
+    "greet_2.wav"
+  ],
+  "grab": [
+    "grab_1.wav"
+  ],
+  "jump": [
+    "jump_1.wav"
+  ],
+  "land": [
+    "land_1.wav"
+  ],
+  "dance": [
+    "dance_1.wav"
+  ]
+}

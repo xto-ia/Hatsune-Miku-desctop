@@ -1,0 +1,96 @@
+{
+  "frame_width": 160,
+  "frame_height": 160,
+  "head_anchor": [
+    0.5,
+    0.3
+  ],
+  "animations": {
+    "idle": {
+      "file": "idle.png",
+      "frames": 12,
+      "fps": 12,
+      "loop": true
+    },
+    "walk": {
+      "file": "walk.png",
+      "frames": 8,
+      "fps": 16,
+      "loop": true
+    },
+    "sit_taskbar": {
+      "file": "sit_taskbar.png",
+      "frames": 10,
+      "fps": 10,
+      "loop": true
+    },
+    "sit_window": {
+      "file": "sit_window.png",
+      "frames": 10,
+      "fps": 10,
+      "loop": true
+    },
+    "drag": {
+      "file": "drag.png",
+      "frames": 6,
+      "fps": 18,
+      "loop": true
+    },
+    "fall": {
+      "file": "fall.png",
+      "frames": 4,
+      "fps": 16,
+      "loop": true
+    },
+    "land": {
+      "file": "land.png",
+      "frames": 3,
+      "fps": 18,
+      "loop": false
+    },
+    "jump_to_window": {
+      "file": "jump_to_window.png",
+      "frames": 4,
+      "fps": 16,
+      "loop": false
+    },
+    "jump_off_window": {
+      "file": "jump_off_window.png",
+      "frames": 4,
+      "fps": 16,
+      "loop": false
+    },
+    "greet": {
+      "file": "greet.png",
+      "frames": 10,
+      "fps": 16,
+      "loop": false
+    },
+    "dance_miku": {
+      "file": "dance_miku.png",
+      "frames": 12,
+      "fps": 18,
+      "loop": true
+    },
+    "special_leek": {
+      "file": "special_leek.png",
+      "frames": 8,
+      "fps": 16,
+      "loop": true
+    },
+    "sleep": {
+      "file": "sleep.png",
+      "frames": 8,
+      "fps": 6,
+      "loop": true
+    },
+    "track_mouse": {
+      "file": "track_mouse.png",
+      "frames": 15,
+      "fps": 24,
+      "loop": false,
+      "grid_cols": 5,
+      "grid_rows": 3
+    }
+  }
+}
