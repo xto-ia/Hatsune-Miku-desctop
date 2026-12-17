@@ -223,17 +223,17 @@ class MikuFSM:
         if state == MikuState.IDLE:
             return self._rng.uniform(2.5, 5.5)
         if state == MikuState.TURN_TO_WALK:
-            return 5.0 / 18.0
+            return 3.0 / 12.0
         if state == MikuState.STOP_WALK:
-            return 5.0 / 18.0
+            return 3.0 / 12.0
         if state == MikuState.SIT_DOWN:
-            return 6.0 / 16.0
+            return 4.0 / 12.0
         if state == MikuState.STAND_UP:
-            return 6.0 / 16.0
+            return 4.0 / 12.0
         if state == MikuState.FALL_ASLEEP:
-            return 6.0 / 10.0
+            return 4.0 / 8.0
         if state == MikuState.WAKE_UP:
-            return 6.0 / 12.0
+            return 4.0 / 10.0
         if state == MikuState.WALK:
             return self._rng.uniform(2.8, 5.2)
         if state in (MikuState.SIT_TASKBAR, MikuState.SIT_WINDOW):

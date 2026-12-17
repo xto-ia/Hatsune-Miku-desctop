@@ -40,9 +40,31 @@ class Win32ZOrderBackend:
     def set_topmost(self, miku_hwnd: int) -> None:
         if not miku_hwnd:
             return
+        # On Windows 10/11, calling HWND_TOPMOST alone on an already-topmost window does NOT
+        # re-raise it above Shell_TrayWnd (which is also TOPMOST). Toggling NOTOPMOST -> TOPMOST
+        # followed by HWND_TOP guarantees Miku cleanly re-enters the very top of the TOPMOST band.
+        if not self.is_above_taskbar(miku_hwnd):
+            user32.SetWindowPos(
+                wintypes.HWND(miku_hwnd),
+                HWND_NOTOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_FLAGS,
+            )
         user32.SetWindowPos(
             wintypes.HWND(miku_hwnd),
             HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_FLAGS,
+        )
+        user32.SetWindowPos(
+            wintypes.HWND(miku_hwnd),
+            HWND_TOP,
             0,
             0,
             0,
@@ -58,10 +80,10 @@ class Win32ZOrderBackend:
         if not taskbar_hwnd:
             return True
         # Walk windows above miku_hwnd (GW_HWNDPREV goes toward top of Z-order).
-        # If we encounter Shell_TrayWnd above Miku, Miku is behind the taskbar!
+        # Windows 11 can have 100+ cloaked system windows, so allow up to 512 steps.
         cur = user32.GetWindow(wintypes.HWND(miku_hwnd), GW_HWNDPREV)
         steps = 0
-        while cur and steps < 64:
+        while cur and steps < 512:
             if cur == taskbar_hwnd:
                 return False
             cur = user32.GetWindow(wintypes.HWND(cur), GW_HWNDPREV)

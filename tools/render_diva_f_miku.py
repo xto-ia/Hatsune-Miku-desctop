@@ -10,16 +10,25 @@ from __future__ import annotations
 import json
 import math
 import os
+import sys
 from pathlib import Path
 
 import bpy  # type: ignore[import-not-found]
 import mathutils  # type: ignore[import-not-found]
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
+if str(ROOT_DIR / "tools") not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR / "tools"))
+
+from vmd_loader import VmdMotion, mmd_quat_to_blender_world
+
 TEX_DIR = ROOT_DIR / "raw_models" / "extracted"
 FBX_PATH = TEX_DIR / "Hatsune Miku (project diva f ).fbx"
+WALK_VMD_PATH = ROOT_DIR / "raw_models" / "motions" / "walk.vmd"
 OUT_DIR = ROOT_DIR / "assets" / "sprites"
 TMP_DIR = OUT_DIR / "_tmp_3d"
+
+_WALK_VMD_CACHE: dict[str, object] = {}
 
 FRAME_SIZE = 512
 DISPLAY_SIZE = 220
@@ -270,6 +279,63 @@ def apply_hair_gravity(
     rot_world(arm, "tie2", lift * 0.1, sway * 0.45, 0)
 
 
+def _get_walk_vmd_ctx(arm: bpy.types.Object) -> dict[str, object] | None:
+    if not WALK_VMD_PATH.exists():
+        return None
+    if not _WALK_VMD_CACHE:
+        vmd = VmdMotion.load(WALK_VMD_PATH)
+        bpy.context.view_layer.update()
+        l_hip = arm.matrix_world @ arm.data.bones["左足"].head_local
+        l_knee = arm.matrix_world @ arm.data.bones["左ひざ"].head_local
+        l_ank = arm.matrix_world @ arm.data.bones["左足首"].head_local
+        l1 = (l_hip - l_knee).length
+        l2 = (l_knee - l_ank).length
+        mmd_scale = (l1 + l2) / 10.6
+        avg_cy = sum(vmd.sample("センター", f)[0][1] for f in range(24, 56)) / 32.0
+        _WALK_VMD_CACHE.update(
+            {
+                "vmd": vmd,
+                "l1": l1,
+                "l2": l2,
+                "hip_z": l_hip.z,
+                "ank_z": l_ank.z,
+                "mmd_scale": mmd_scale,
+                "avg_cy": avg_cy,
+            }
+        )
+    return _WALK_VMD_CACHE
+
+
+def _solve_leg_ik(dy_fwd: float, dz_lift: float, hip_drop: float, ctx: dict[str, object]) -> tuple[float, float]:
+    l1 = float(ctx["l1"])
+    l2 = float(ctx["l2"])
+    hip_z = float(ctx["hip_z"])
+    ank_z = float(ctx["ank_z"])
+    down = max(0.25, (hip_z + hip_drop) - (ank_z + dz_lift))
+    d = min(l1 + l2 - 0.002, max(abs(l1 - l2) + 0.02, math.hypot(dy_fwd, down)))
+    cos_knee = max(-1.0, min(1.0, (l1 * l1 + l2 * l2 - d * d) / (2.0 * l1 * l2)))
+    knee_bend = math.degrees(math.pi - math.acos(cos_knee))
+    cos_alpha = max(-1.0, min(1.0, (l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d)))
+    alpha = math.acos(cos_alpha)
+    target_angle = math.atan2(dy_fwd, down)
+    thigh_pitch = -math.degrees(target_angle + alpha)
+    return thigh_pitch, knee_bend
+
+
+def _apply_vmd_quat(arm: bpy.types.Object, bone_name: str, q_mmd: tuple[float, float, float, float], damp: float = 1.0) -> None:
+    pb = arm.pose.bones.get(bone_name)
+    if pb is None:
+        return
+    w_quat = mathutils.Quaternion(mmd_quat_to_blender_world(q_mmd))
+    if damp != 1.0:
+        w_quat = mathutils.Quaternion((1.0, 0.0, 0.0, 0.0)).slerp(w_quat, damp)
+    w_rot = w_quat.to_matrix()
+    m_bone = pb.bone.matrix_local.to_3x3()
+    local_rot = m_bone.transposed() @ w_rot @ m_bone
+    pb.rotation_mode = "QUATERNION"
+    pb.rotation_quaternion = local_rot.to_quaternion()
+
+
 def _smoothstep(t: float) -> float:
     t = max(0.0, min(1.0, t))
     return t * t * (3.0 - 2.0 * t)
@@ -291,78 +357,75 @@ def apply_pose(arm: bpy.types.Object, leek: bpy.types.Object, anim: str, idx: in
         apply_hair_gravity(arm, head_rx=head_rx, head_ry=head_ry, sway_deg=breath * 2.0)
 
     elif anim == "turn_to_walk":
-        # Smooth transition from front-facing IDLE into calm 3/4 walk-ready stance
+        # Crisp 3-frame turn from front-facing IDLE into +46 deg VMD walk facing
         e = t_smooth
-        arm.rotation_euler = (0.0, 0.0, math.radians(26.0 * e))
-        set_world_offset(arm, 0.0, 0.0, math.sin(e * math.pi) * 0.015)
-        apply_relaxed_arms(arm, extra_l=(4.0 * e, 0, 0), extra_r=(-4.0 * e, 0, 0))
-        rot_world(arm, "左ひじ", -8.0 * e, 4, -6)
-        rot_world(arm, "右ひじ", -8.0 * e, -4, 6)
-        rot_world(arm, "左足", -5.0 * e, 0, 0)
-        rot_world(arm, "左ひざ", 10.0 * e, 0, 0)
-        rot_world(arm, "右足", 3.0 * e, 0, 0)
-        rot_world(arm, "上半身", 2.0 * e, 0, -2.0 * e)
-        head_rx = -1.5 * e
-        rot_world(arm, "頭", head_rx, 0, -10.0 * e)
-        apply_hair_gravity(arm, head_rx=head_rx, head_ry=0.0, sway_deg=e * 1.5)
+        arm.rotation_euler = (0.0, 0.0, math.radians(46.0 * e))
+        apply_relaxed_arms(arm, extra_l=(5.0 * e, 0, 0), extra_r=(-5.0 * e, 0, 0))
+        rot_world(arm, "左足", -6.0 * e, 0, 0)
+        rot_world(arm, "左ひざ", 12.0 * e, 0, 0)
+        rot_world(arm, "頭", -1.5 * e, 0, -10.0 * e)
+        apply_hair_gravity(arm, head_rx=-1.5 * e, head_ry=0.0, sway_deg=e * 1.5)
 
     elif anim == "stop_walk":
-        # Smoothly settle from 3/4 walk back to front-facing IDLE
+        # Crisp 3-frame settle from +46 deg VMD walk back to front-facing IDLE
         e = 1.0 - t_smooth
-        arm.rotation_euler = (0.0, 0.0, math.radians(26.0 * e))
-        set_world_offset(arm, 0.0, 0.0, math.sin(e * math.pi) * 0.012)
+        arm.rotation_euler = (0.0, 0.0, math.radians(46.0 * e))
         apply_relaxed_arms(arm, extra_l=(4.0 * e, 0, 0), extra_r=(-4.0 * e, 0, 0))
-        rot_world(arm, "左ひじ", -8.0 * e, 4, -6)
-        rot_world(arm, "右ひじ", -8.0 * e, -4, 6)
         rot_world(arm, "左足", -4.0 * e, 0, 0)
         rot_world(arm, "左ひざ", 8.0 * e, 0, 0)
-        rot_world(arm, "上半身", 2.0 * e, 0, 0)
-        head_rx = -1.0 * e
-        rot_world(arm, "頭", head_rx, 0, -10.0 * e)
-        apply_hair_gravity(arm, head_rx=head_rx, head_ry=0.0, sway_deg=-e * 1.5)
+        rot_world(arm, "頭", -1.0 * e, 0, -10.0 * e)
+        apply_hair_gravity(arm, head_rx=-1.0 * e, head_ry=0.0, sway_deg=-e * 1.5)
 
     elif anim == "walk":
-        # Calm, realistic, lively anime stroll (16 frames @ 16 FPS = 1s full 2-step cycle)
-        arm.rotation_euler = (0.0, 0.0, math.radians(26.0))
-        s = math.sin(phase)
-        c = math.cos(phase)
-        # Double-frequency step bob: gentle lift at passing stance, soft catch on contact
-        bob = (1.0 - math.cos(2.0 * phase)) * 0.5
-        set_world_offset(arm, 0.0, 0.0, bob * 0.028)
+        # Real human-authored MMD walk.vmd cycle (frames 24..56 = exact 32-frame 2-step loop)
+        # sampled at 8 crisp anime frames with exact analytical 2-bone leg IK!
+        ctx = _get_walk_vmd_ctx(arm)
+        if ctx is not None:
+            vmd: VmdMotion = ctx["vmd"]  # type: ignore[assignment]
+            mmd_scale = float(ctx["mmd_scale"])
+            avg_cy = float(ctx["avg_cy"])
+            vmd_frame = 24.0 + (idx / max(1, total)) * 32.0
 
-        # Gentle hip roll & subtle feminine anime stride
-        hip_roll = s * 3.5
-        rot_world(arm, "下半身", 1.5, hip_roll, s * 3.0)
+            arm.rotation_euler = (0.0, 0.0, math.radians(46.0))
+            c_pos, _ = vmd.sample("センター", vmd_frame)
+            hip_drop = (c_pos[1] - avg_cy) * mmd_scale * 0.55 - 0.025
+            set_world_offset(arm, 0.0, 0.0, hip_drop)
 
-        # Calm natural legs: soft thigh swing (-16° fwd .. +13° back), smooth passing knee bend, rolling ankles
-        l_thigh = -1.5 - s * 15.0
-        r_thigh = -1.5 + s * 15.0
-        l_knee = max(0.0, -c) * 24.0 + 4.0
-        r_knee = max(0.0, c) * 24.0 + 4.0
-        l_ankle = c * 10.0
-        r_ankle = -c * 10.0
-        rot_world(arm, "左足", l_thigh, 0, 0)
-        rot_world(arm, "左ひざ", l_knee, 0, 0)
-        rot_world(arm, "左足首", l_ankle, 0, 0)
-        rot_world(arm, "右足", r_thigh, 0, 0)
-        rot_world(arm, "右ひざ", r_knee, 0, 0)
-        rot_world(arm, "右足首", r_ankle, 0, 0)
+            vmd_upper = [
+                "上半身", "上半身2", "首", "頭",
+                "左肩", "左腕", "左ひじ", "左手首",
+                "右肩", "右腕", "右ひじ", "右手首",
+            ]
+            for bn in vmd_upper:
+                s = vmd.sample(bn, vmd_frame)
+                if s:
+                    damp = 0.85 if bn in ("頭", "首") else 1.0
+                    _apply_vmd_quat(arm, bn, s[1], damp=damp)
 
-        # Opposite arm swing with subtle overlapping follow-through at the elbows (cartoony softness)
-        arm_lag = math.sin(phase - 0.35)
-        apply_relaxed_arms(arm, extra_l=(s * 12.0, 0, 0), extra_r=(-s * 12.0, 0, 0))
-        rot_world(arm, "左ひじ", -10.0 - max(0.0, -arm_lag) * 10.0, 5, -7)
-        rot_world(arm, "右ひじ", -10.0 - max(0.0, arm_lag) * 10.0, -5, 7)
+            for ik_name, thigh_bn, knee_bn, ank_bn in [
+                ("左足ＩＫ", "左足", "左ひざ", "左足首"),
+                ("右足ＩＫ", "右足", "右ひざ", "右足首"),
+            ]:
+                ip, _ = vmd.sample(ik_name, vmd_frame)
+                fwd = -(ip[2] - c_pos[2]) * mmd_scale * 0.72
+                lift = max(0.0, ip[1]) * mmd_scale * 0.65
+                thigh_x, knee_x = _solve_leg_ik(fwd, lift, hip_drop, ctx)
+                rot_world(arm, thigh_bn, thigh_x, 0, 0)
+                rot_world(arm, knee_bn, knee_x, 0, 0)
+                rot_world(arm, ank_bn, -(thigh_x + knee_x) * 0.75, 0, 0)
 
-        # Counter-rotating upper torso + cute gentle head bob & slight glance toward viewer
-        rot_world(arm, "上半身", 2.0 + bob * 1.2, -hip_roll * 0.8, -s * 4.0)
-        head_rx = -1.5 - bob * 2.0
-        head_ry = -s * 2.5
-        rot_world(arm, "頭", head_rx, head_ry, -10.0 + s * 2.0)
-
-        # Gravity-anchored twintails with gentle delayed bounce
-        hair_lag = math.sin(phase - 0.55)
-        apply_hair_gravity(arm, head_rx=head_rx, head_ry=head_ry, sway_deg=hair_lag * 2.4, lift_deg=bob * 2.0)
+            apply_hair_gravity(arm, sway_deg=math.sin(phase) * 2.0)
+        else:
+            arm.rotation_euler = (0.0, 0.0, math.radians(36.0))
+            s = math.sin(phase)
+            c = math.cos(phase)
+            set_world_offset(arm, 0.0, 0.0, abs(s) * 0.025)
+            rot_world(arm, "左足", -s * 16.0, 0, 0)
+            rot_world(arm, "左ひざ", max(0.0, -c) * 22.0 + 4.0, 0, 0)
+            rot_world(arm, "右足", s * 16.0, 0, 0)
+            rot_world(arm, "右ひざ", max(0.0, c) * 22.0 + 4.0, 0, 0)
+            apply_relaxed_arms(arm, extra_l=(s * 12.0, 0, 0), extra_r=(-s * 12.0, 0, 0))
+            apply_hair_gravity(arm, sway_deg=c * 2.0)
 
     elif anim == "sit_down":
         # Smooth transition from standing IDLE down into sitting pose
@@ -657,15 +720,15 @@ def main() -> None:
 
     specs = [
         ("idle", 10, 10, True, {}),
-        ("turn_to_walk", 5, 18, False, {}),
-        ("walk", 16, 16, True, {}),
-        ("stop_walk", 5, 18, False, {}),
-        ("sit_down", 6, 16, False, {}),
-        ("stand_up", 6, 16, False, {}),
+        ("turn_to_walk", 3, 12, False, {}),
+        ("walk", 8, 10, True, {}),
+        ("stop_walk", 3, 12, False, {}),
+        ("sit_down", 4, 12, False, {}),
+        ("stand_up", 4, 12, False, {}),
         ("sit_taskbar", 8, 10, True, {}),
         ("sit_window", 8, 10, True, {}),
-        ("fall_asleep", 6, 10, False, {}),
-        ("wake_up", 6, 12, False, {}),
+        ("fall_asleep", 4, 8, False, {}),
+        ("wake_up", 4, 10, False, {}),
         ("drag", 8, 12, True, {}),
         ("fall", 4, 14, True, {}),
         ("land", 6, 18, False, {}),
