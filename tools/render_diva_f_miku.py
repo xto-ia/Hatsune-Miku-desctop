@@ -270,9 +270,16 @@ def apply_hair_gravity(
     rot_world(arm, "tie2", lift * 0.1, sway * 0.45, 0)
 
 
+def _smoothstep(t: float) -> float:
+    t = max(0.0, min(1.0, t))
+    return t * t * (3.0 - 2.0 * t)
+
+
 def apply_pose(arm: bpy.types.Object, leek: bpy.types.Object, anim: str, idx: int, total: int) -> None:
     reset_pose(arm, leek)
     phase = (idx / max(1, total)) * math.tau
+    t_lin = idx / max(1, total - 1)
+    t_smooth = _smoothstep(t_lin)
 
     if anim == "idle":
         breath = math.sin(phase)
@@ -283,30 +290,167 @@ def apply_pose(arm: bpy.types.Object, leek: bpy.types.Object, anim: str, idx: in
         rot_world(arm, "頭", head_rx, head_ry, 0)
         apply_hair_gravity(arm, head_rx=head_rx, head_ry=head_ry, sway_deg=breath * 2.0)
 
+    elif anim == "turn_to_walk":
+        # Smooth transition from front-facing IDLE into calm 3/4 walk-ready stance
+        e = t_smooth
+        arm.rotation_euler = (0.0, 0.0, math.radians(26.0 * e))
+        set_world_offset(arm, 0.0, 0.0, math.sin(e * math.pi) * 0.015)
+        apply_relaxed_arms(arm, extra_l=(4.0 * e, 0, 0), extra_r=(-4.0 * e, 0, 0))
+        rot_world(arm, "左ひじ", -8.0 * e, 4, -6)
+        rot_world(arm, "右ひじ", -8.0 * e, -4, 6)
+        rot_world(arm, "左足", -5.0 * e, 0, 0)
+        rot_world(arm, "左ひざ", 10.0 * e, 0, 0)
+        rot_world(arm, "右足", 3.0 * e, 0, 0)
+        rot_world(arm, "上半身", 2.0 * e, 0, -2.0 * e)
+        head_rx = -1.5 * e
+        rot_world(arm, "頭", head_rx, 0, -10.0 * e)
+        apply_hair_gravity(arm, head_rx=head_rx, head_ry=0.0, sway_deg=e * 1.5)
+
+    elif anim == "stop_walk":
+        # Smoothly settle from 3/4 walk back to front-facing IDLE
+        e = 1.0 - t_smooth
+        arm.rotation_euler = (0.0, 0.0, math.radians(26.0 * e))
+        set_world_offset(arm, 0.0, 0.0, math.sin(e * math.pi) * 0.012)
+        apply_relaxed_arms(arm, extra_l=(4.0 * e, 0, 0), extra_r=(-4.0 * e, 0, 0))
+        rot_world(arm, "左ひじ", -8.0 * e, 4, -6)
+        rot_world(arm, "右ひじ", -8.0 * e, -4, 6)
+        rot_world(arm, "左足", -4.0 * e, 0, 0)
+        rot_world(arm, "左ひざ", 8.0 * e, 0, 0)
+        rot_world(arm, "上半身", 2.0 * e, 0, 0)
+        head_rx = -1.0 * e
+        rot_world(arm, "頭", head_rx, 0, -10.0 * e)
+        apply_hair_gravity(arm, head_rx=head_rx, head_ry=0.0, sway_deg=-e * 1.5)
+
     elif anim == "walk":
-        # Natural anime 3/4 walk cycle facing right (+X)
-        arm.rotation_euler = (0.0, 0.0, math.radians(34))
+        # Calm, realistic, lively anime stroll (16 frames @ 16 FPS = 1s full 2-step cycle)
+        arm.rotation_euler = (0.0, 0.0, math.radians(26.0))
         s = math.sin(phase)
         c = math.cos(phase)
-        # Gentle vertical step bounce (two peaks per stride)
-        set_world_offset(arm, 0.0, 0.0, abs(s) * 0.035)
-        # Natural forward/back leg swing (negative X = thigh forward, positive X = shin back)
-        l_thigh = -s * 22.0
-        r_thigh = s * 22.0
-        l_knee = max(0.0, -c) * 28.0 + 5.0
-        r_knee = max(0.0, c) * 28.0 + 5.0
+        # Double-frequency step bob: gentle lift at passing stance, soft catch on contact
+        bob = (1.0 - math.cos(2.0 * phase)) * 0.5
+        set_world_offset(arm, 0.0, 0.0, bob * 0.028)
+
+        # Gentle hip roll & subtle feminine anime stride
+        hip_roll = s * 3.5
+        rot_world(arm, "下半身", 1.5, hip_roll, s * 3.0)
+
+        # Calm natural legs: soft thigh swing (-16° fwd .. +13° back), smooth passing knee bend, rolling ankles
+        l_thigh = -1.5 - s * 15.0
+        r_thigh = -1.5 + s * 15.0
+        l_knee = max(0.0, -c) * 24.0 + 4.0
+        r_knee = max(0.0, c) * 24.0 + 4.0
+        l_ankle = c * 10.0
+        r_ankle = -c * 10.0
         rot_world(arm, "左足", l_thigh, 0, 0)
         rot_world(arm, "左ひざ", l_knee, 0, 0)
+        rot_world(arm, "左足首", l_ankle, 0, 0)
         rot_world(arm, "右足", r_thigh, 0, 0)
         rot_world(arm, "右ひざ", r_knee, 0, 0)
-        # Opposite arm swing (relaxed arms at sides swinging forward/back gently)
-        apply_relaxed_arms(arm, extra_l=(s * 18.0, 0, 0), extra_r=(-s * 18.0, 0, 0))
-        rot_world(arm, "左ひじ", -12.0 - max(0.0, -s) * 12.0, 4, -6)
-        rot_world(arm, "右ひじ", -12.0 - max(0.0, s) * 12.0, -4, 6)
-        # Slight torso lean and counter-twist
-        rot_world(arm, "上半身", 3.0, 0, -s * 5.0)
-        rot_world(arm, "頭", -2.0, 0, -14.0)
-        apply_hair_gravity(arm, head_rx=-2.0, head_ry=0.0, sway_deg=c * 3.0, lift_deg=2.0)
+        rot_world(arm, "右足首", r_ankle, 0, 0)
+
+        # Opposite arm swing with subtle overlapping follow-through at the elbows (cartoony softness)
+        arm_lag = math.sin(phase - 0.35)
+        apply_relaxed_arms(arm, extra_l=(s * 12.0, 0, 0), extra_r=(-s * 12.0, 0, 0))
+        rot_world(arm, "左ひじ", -10.0 - max(0.0, -arm_lag) * 10.0, 5, -7)
+        rot_world(arm, "右ひじ", -10.0 - max(0.0, arm_lag) * 10.0, -5, 7)
+
+        # Counter-rotating upper torso + cute gentle head bob & slight glance toward viewer
+        rot_world(arm, "上半身", 2.0 + bob * 1.2, -hip_roll * 0.8, -s * 4.0)
+        head_rx = -1.5 - bob * 2.0
+        head_ry = -s * 2.5
+        rot_world(arm, "頭", head_rx, head_ry, -10.0 + s * 2.0)
+
+        # Gravity-anchored twintails with gentle delayed bounce
+        hair_lag = math.sin(phase - 0.55)
+        apply_hair_gravity(arm, head_rx=head_rx, head_ry=head_ry, sway_deg=hair_lag * 2.4, lift_deg=bob * 2.0)
+
+    elif anim == "sit_down":
+        # Smooth transition from standing IDLE down into sitting pose
+        e = t_smooth
+        set_world_offset(arm, 0.0, 0.0, -0.36 * e)
+        rot_world(arm, "下半身", -6.0 * e, 0, 0)
+        # Lean torso slightly forward mid-transition for realistic weight shift, then upright seated
+        lean = math.sin(e * math.pi) * 10.0
+        rot_world(arm, "上半身", 6.0 * e + lean, 0, 0)
+        rot_world(arm, "左足", -82.0 * e, 4.0 * e, 0)
+        rot_world(arm, "左ひざ", 78.0 * e, 0, 0)
+        rot_world(arm, "右足", -82.0 * e, -4.0 * e, 0)
+        rot_world(arm, "右ひざ", 78.0 * e, 0, 0)
+        for sk in ("スカート_0_0", "スカート_1_0", "スカート_12_0", "スカート_13_0", "スカート_14_0", "スカート_15_0", "スカート_11_0"):
+            rot_world(arm, sk, -35.0 * e, 0, 0)
+        apply_relaxed_arms(arm, extra_l=(-18.0 * e, -6.0 * e, 12.0 * e), extra_r=(-18.0 * e, 6.0 * e, -12.0 * e))
+        head_rx = 3.0 * e + lean * 0.3
+        rot_world(arm, "頭", head_rx, 0, 0)
+        apply_hair_gravity(arm, head_rx=head_rx + lean, head_ry=0.0, sway_deg=0.0, lift_deg=math.sin(e * math.pi) * 2.0)
+
+    elif anim == "stand_up":
+        # Smooth transition from sitting pose back up to standing IDLE
+        e = 1.0 - t_smooth
+        set_world_offset(arm, 0.0, 0.0, -0.36 * e)
+        rot_world(arm, "下半身", -6.0 * e, 0, 0)
+        lean = math.sin(e * math.pi) * 11.0
+        rot_world(arm, "上半身", 6.0 * e + lean, 0, 0)
+        rot_world(arm, "左足", -82.0 * e, 4.0 * e, 0)
+        rot_world(arm, "左ひざ", 78.0 * e, 0, 0)
+        rot_world(arm, "右足", -82.0 * e, -4.0 * e, 0)
+        rot_world(arm, "右ひざ", 78.0 * e, 0, 0)
+        for sk in ("スカート_0_0", "スカート_1_0", "スカート_12_0", "スカート_13_0", "スカート_14_0", "スカート_15_0", "スカート_11_0"):
+            rot_world(arm, sk, -35.0 * e, 0, 0)
+        apply_relaxed_arms(arm, extra_l=(-18.0 * e, -6.0 * e, 12.0 * e), extra_r=(-18.0 * e, 6.0 * e, -12.0 * e))
+        head_rx = 3.0 * e + lean * 0.25
+        rot_world(arm, "頭", head_rx, 0, 0)
+        apply_hair_gravity(arm, head_rx=head_rx + lean, head_ry=0.0, sway_deg=0.0, lift_deg=math.sin(e * math.pi) * 1.5)
+
+    elif anim == "fall_asleep":
+        # Drowsy nod from SIT_TASKBAR into SLEEP
+        e = t_smooth
+        set_world_offset(arm, 0.0, 0.0, -0.36)
+        rot_world(arm, "下半身", -6, 0, 0)
+        torso_rx = 6.0 + 8.0 * e
+        rot_world(arm, "上半身", torso_rx, 0, 0)
+        rot_world(arm, "左足", -82, 4, 0)
+        rot_world(arm, "左ひざ", 78 + 2.0 * e, 0, 0)
+        rot_world(arm, "右足", -82, -4, 0)
+        rot_world(arm, "右ひざ", 78 + 2.0 * e, 0, 0)
+        for sk in ("スカート_0_0", "スカート_1_0", "スカート_12_0", "スカート_13_0", "スカート_14_0", "スカート_15_0", "スカート_11_0"):
+            rot_world(arm, sk, -35, 0, 0)
+        apply_relaxed_arms(
+            arm,
+            extra_l=(-18 - 4.0 * e, -6 + 2.0 * e, 12 + 2.0 * e),
+            extra_r=(-18 - 4.0 * e, 6 - 2.0 * e, -12 - 2.0 * e),
+        )
+        neck_rx = 16.0 * e
+        head_rx = 3.0 + 15.0 * e
+        head_ry = 6.0 * e
+        rot_world(arm, "首", neck_rx, 0, 0)
+        rot_world(arm, "頭", head_rx, head_ry, 0)
+        apply_hair_gravity(arm, head_rx=torso_rx + neck_rx + head_rx, head_ry=head_ry, sway_deg=0.0)
+
+    elif anim == "wake_up":
+        # Gentle perk-up from SLEEP back to SIT_TASKBAR (with tiny cute stretch mid-way)
+        e = 1.0 - t_smooth
+        perk = math.sin(t_smooth * math.pi)
+        set_world_offset(arm, 0.0, 0.0, -0.36)
+        rot_world(arm, "下半身", -6, 0, 0)
+        torso_rx = 6.0 + 8.0 * e - perk * 3.0
+        rot_world(arm, "上半身", torso_rx, 0, 0)
+        rot_world(arm, "左足", -82, 4, 0)
+        rot_world(arm, "左ひざ", 78 + 2.0 * e, 0, 0)
+        rot_world(arm, "右足", -82, -4, 0)
+        rot_world(arm, "右ひざ", 78 + 2.0 * e, 0, 0)
+        for sk in ("スカート_0_0", "スカート_1_0", "スカート_12_0", "スカート_13_0", "スカート_14_0", "スカート_15_0", "スカート_11_0"):
+            rot_world(arm, sk, -35, 0, 0)
+        apply_relaxed_arms(
+            arm,
+            extra_l=(-18 - 4.0 * e, -6 - perk * 6.0, 12),
+            extra_r=(-18 - 4.0 * e, 6 + perk * 6.0, -12),
+        )
+        neck_rx = 16.0 * e
+        head_rx = 3.0 + 15.0 * e - perk * 4.0
+        head_ry = 6.0 * e
+        rot_world(arm, "首", neck_rx, 0, 0)
+        rot_world(arm, "頭", head_rx, head_ry, 0)
+        apply_hair_gravity(arm, head_rx=torso_rx + neck_rx + head_rx, head_ry=head_ry, sway_deg=0.0)
 
     elif anim in ("sit_taskbar", "sit_window"):
         s = math.sin(phase)
@@ -352,15 +496,17 @@ def apply_pose(arm: bpy.types.Object, leek: bpy.types.Object, anim: str, idx: in
         apply_hair_gravity(arm, sway_deg=s * 3.0, lift_deg=10.0)
 
     elif anim == "land":
-        crouch = [1.0, 0.5, 0.0][min(idx, 2)]
-        set_world_offset(arm, 0.0, 0.0, -crouch * 0.22)
-        rot_world(arm, "左足", -35 * crouch, 4, 0)
-        rot_world(arm, "左ひざ", 65 * crouch, 0, 0)
-        rot_world(arm, "右足", -35 * crouch, -4, 0)
-        rot_world(arm, "右ひざ", 65 * crouch, 0, 0)
-        rot_world(arm, "上半身", 14 * crouch, 0, 0)
-        apply_relaxed_arms(arm, extra_l=(0, -14 * crouch, 0), extra_r=(0, 14 * crouch, 0))
-        apply_hair_gravity(arm, head_rx=14 * crouch, lift_deg=5 * crouch)
+        # Smooth cartoon landing catch & springy rebound (6 frames)
+        curve = [0.75, 1.0, 0.85, 0.45, 0.12, 0.0]
+        crouch = curve[min(idx, len(curve) - 1)]
+        set_world_offset(arm, 0.0, 0.0, -crouch * 0.20)
+        rot_world(arm, "左足", -32 * crouch, 4, 0)
+        rot_world(arm, "左ひざ", 60 * crouch, 0, 0)
+        rot_world(arm, "右足", -32 * crouch, -4, 0)
+        rot_world(arm, "右ひざ", 60 * crouch, 0, 0)
+        rot_world(arm, "上半身", 12 * crouch, 0, 0)
+        apply_relaxed_arms(arm, extra_l=(0, -12 * crouch, 0), extra_r=(0, 12 * crouch, 0))
+        apply_hair_gravity(arm, head_rx=12 * crouch, lift_deg=4 * crouch)
 
     elif anim in ("jump_to_window", "jump_off_window"):
         t = idx / max(1, total - 1)
@@ -511,12 +657,18 @@ def main() -> None:
 
     specs = [
         ("idle", 10, 10, True, {}),
-        ("walk", 8, 14, True, {}),
+        ("turn_to_walk", 5, 18, False, {}),
+        ("walk", 16, 16, True, {}),
+        ("stop_walk", 5, 18, False, {}),
+        ("sit_down", 6, 16, False, {}),
+        ("stand_up", 6, 16, False, {}),
         ("sit_taskbar", 8, 10, True, {}),
         ("sit_window", 8, 10, True, {}),
+        ("fall_asleep", 6, 10, False, {}),
+        ("wake_up", 6, 12, False, {}),
         ("drag", 8, 12, True, {}),
         ("fall", 4, 14, True, {}),
-        ("land", 3, 16, False, {}),
+        ("land", 6, 18, False, {}),
         ("jump_to_window", 4, 14, False, {}),
         ("jump_off_window", 4, 14, False, {}),
         ("greet", 8, 14, False, {}),

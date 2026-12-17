@@ -154,3 +154,41 @@ def test_autonomous_fsm_does_not_trigger_dance_or_leek(work_area: Rect) -> None:
         seen.add(fsm.state)
     assert MikuState.DANCE_MIKU not in seen
     assert MikuState.SPECIAL_LEEK not in seen
+
+
+def test_smooth_intermediate_transition_chains(work_area: Rect) -> None:
+    from miku_desktop.core.fsm import TickEvents
+
+    fsm = MikuFSM(x=200, y=work_area.bottom - 200, miku_width=200, miku_height=200, sit_hips_ratio=0.67, rng=random.Random(1))
+
+    # IDLE -> WALK goes via TURN_TO_WALK -> WALK -> STOP_WALK -> IDLE
+    fsm._route_smooth_transition(MikuState.WALK, TickEvents())
+    assert fsm.state == MikuState.TURN_TO_WALK
+    fsm.update(0.35, work_area, [])
+    assert fsm.state == MikuState.WALK
+
+    fsm._route_smooth_transition(MikuState.IDLE, TickEvents())
+    assert fsm.state == MikuState.STOP_WALK
+    fsm.update(0.35, work_area, [])
+    assert fsm.state == MikuState.IDLE
+
+    # IDLE -> SLEEP chains cleanly: SIT_DOWN -> FALL_ASLEEP -> SLEEP -> WAKE_UP -> STAND_UP -> IDLE
+    fsm._route_smooth_transition(MikuState.SLEEP, TickEvents())
+    assert fsm.state == MikuState.SIT_DOWN
+    # Mid-way through SIT_DOWN, vertical anchor is smoothly interpolated between standing (200) and sitting (134)
+    fsm.update(0.18, work_area, [])
+    stand_y = work_area.bottom - 200.0
+    sit_y = work_area.bottom - 200.0 * 0.67
+    assert stand_y < fsm.y < sit_y
+
+    fsm.update(0.25, work_area, [])
+    assert fsm.state == MikuState.FALL_ASLEEP
+    fsm.update(0.7, work_area, [])
+    assert fsm.state == MikuState.SLEEP
+
+    fsm._route_smooth_transition(MikuState.IDLE, TickEvents())
+    assert fsm.state == MikuState.WAKE_UP
+    fsm.update(0.6, work_area, [])
+    assert fsm.state == MikuState.STAND_UP
+    fsm.update(0.5, work_area, [])
+    assert fsm.state == MikuState.IDLE

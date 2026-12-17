@@ -350,28 +350,30 @@ def generate_placeholder_assets(assets_dir: Path, frame_size: int = 160) -> None
         loop=True,
     )
 
-    # 2. walk
-    add_anim(
-        "walk",
-        [
-            _draw_miku_frame(
-                frame_size,
-                bob_y=abs(math.sin(i / 8 * math.tau)) * -0.6,
-                walk_phase=i / 8 * math.tau,
-            )
-            for i in range(8)
-        ],
-        fps=16,
-        loop=True,
-    )
+    # 2. walk + transitions
+    walk_frames = [
+        _draw_miku_frame(
+            frame_size,
+            bob_y=abs(math.sin(i / 8 * math.tau)) * -0.5,
+            walk_phase=i / 8 * math.tau,
+        )
+        for i in range(8)
+    ]
+    add_anim("walk", walk_frames, fps=16, loop=True)
+    add_anim("turn_to_walk", walk_frames[:4], fps=18, loop=False)
+    add_anim("stop_walk", walk_frames[:4], fps=18, loop=False)
 
-    # 3. sit_taskbar & sit_window
+    # 3. sit_taskbar, sit_window & transitions
     sit_frames = [
         _draw_miku_frame(frame_size, sitting=True, bob_y=math.sin(i / 10 * math.tau) * 0.3, blink=(i == 9))
         for i in range(10)
     ]
     add_anim("sit_taskbar", sit_frames, fps=10, loop=True)
     add_anim("sit_window", sit_frames, fps=10, loop=True)
+    add_anim("sit_down", sit_frames[:4], fps=16, loop=False)
+    add_anim("stand_up", sit_frames[:4], fps=16, loop=False)
+    add_anim("fall_asleep", sit_frames[:4], fps=10, loop=False)
+    add_anim("wake_up", sit_frames[:4], fps=12, loop=False)
 
     # 4. drag (dangling/kicking legs)
     add_anim(

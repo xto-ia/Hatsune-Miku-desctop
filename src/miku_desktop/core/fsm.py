@@ -28,9 +28,15 @@ from miku_desktop.core.zones import (
 
 class MikuState(str, Enum):
     IDLE = "idle"
+    TURN_TO_WALK = "turn_to_walk"
     WALK = "walk"
+    STOP_WALK = "stop_walk"
+    SIT_DOWN = "sit_down"
+    STAND_UP = "stand_up"
     SIT_TASKBAR = "sit_taskbar"
     SIT_WINDOW = "sit_window"
+    FALL_ASLEEP = "fall_asleep"
+    WAKE_UP = "wake_up"
     DRAG = "drag"
     FALL = "fall"
     LAND = "land"
@@ -57,7 +63,7 @@ class TickEvents:
 class MikuFSM:
     """Autonomous desktop mascot behavior controller (rule-based, no AI/LLM)."""
 
-    WALK_SPEED = 85.0  # px / sec
+    WALK_SPEED = 68.0  # px / sec (matches calm 16-frame anime stroll without foot-sliding)
     JUMP_DURATION = 0.45  # seconds for autonomous jump arc onto window
 
     def __init__(
@@ -93,6 +99,8 @@ class MikuFSM:
         self.facing_right: bool = True
         self.walk_dir: int = 1
         self.state_timer: float = 3.0
+        self._state_duration: float = 3.0
+        self._queued_state: MikuState | None = None
 
         # Attached window state
         self.target_window_hwnd: int | None = None
@@ -122,15 +130,30 @@ class MikuFSM:
         """Vertical offset from sprite top down to Miku's hips when sitting (so legs dangle over edges)."""
         return self.miku_height * self.sit_hips_ratio
 
+    def _transition_progress(self) -> float:
+        if self._state_duration <= 1e-4:
+            return 1.0
+        t = 1.0 - max(0.0, self.state_timer) / self._state_duration
+        t = max(0.0, min(1.0, t))
+        return t * t * (3.0 - 2.0 * t)
+
     def _current_anchor_height(self) -> float:
-        """Return vertical anchor height: hips when sitting/sleeping, boots when standing."""
+        """Return vertical anchor height: hips when sitting/sleeping, smoothly eased on sit_down/stand_up, boots when standing."""
         if self.state in (
             MikuState.SIT_WINDOW,
             MikuState.SIT_TASKBAR,
             MikuState.SLEEP,
+            MikuState.FALL_ASLEEP,
+            MikuState.WAKE_UP,
             MikuState.TRACK_MOUSE_SIT,
         ):
             return self.sit_anchor_height
+        if self.state == MikuState.SIT_DOWN:
+            e = self._transition_progress()
+            return float(self.miku_height) + (self.sit_anchor_height - float(self.miku_height)) * e
+        if self.state == MikuState.STAND_UP:
+            e = self._transition_progress()
+            return self.sit_anchor_height + (float(self.miku_height) - self.sit_anchor_height) * e
         return float(self.miku_height)
 
     @property
@@ -163,11 +186,16 @@ class MikuFSM:
         self.sit_only_mode = bool(enabled)
         if self.sit_only_mode and self.state in (
             MikuState.WALK,
+            MikuState.TURN_TO_WALK,
             MikuState.DANCE_MIKU,
             MikuState.SPECIAL_LEEK,
             MikuState.JUMP_TO_WINDOW,
         ):
-            self._enter_state(MikuState.SIT_TASKBAR if self.target_window_hwnd is None else MikuState.SIT_WINDOW)
+            if self.target_window_hwnd is not None:
+                self._enter_state(MikuState.SIT_WINDOW)
+            else:
+                self._queued_state = MikuState.SIT_TASKBAR
+                self._enter_state(MikuState.SIT_DOWN)
 
     def _enter_state(self, new_state: MikuState, duration: float | None = None) -> tuple[bool, bool]:
         """Transition to new_state and return (state_changed, zorder_changed)."""
@@ -184,10 +212,9 @@ class MikuFSM:
             ):
                 self.target_window_hwnd = None
 
-        if duration is not None:
-            self.state_timer = duration
-        else:
-            self.state_timer = self._default_duration(new_state)
+        dur = duration if duration is not None else self._default_duration(new_state)
+        self.state_timer = dur
+        self._state_duration = dur
 
         zorder_changed = old_topmost != self.needs_topmost
         return changed, zorder_changed
@@ -195,8 +222,20 @@ class MikuFSM:
     def _default_duration(self, state: MikuState) -> float:
         if state == MikuState.IDLE:
             return self._rng.uniform(2.5, 5.5)
+        if state == MikuState.TURN_TO_WALK:
+            return 5.0 / 18.0
+        if state == MikuState.STOP_WALK:
+            return 5.0 / 18.0
+        if state == MikuState.SIT_DOWN:
+            return 6.0 / 16.0
+        if state == MikuState.STAND_UP:
+            return 6.0 / 16.0
+        if state == MikuState.FALL_ASLEEP:
+            return 6.0 / 10.0
+        if state == MikuState.WAKE_UP:
+            return 6.0 / 12.0
         if state == MikuState.WALK:
-            return self._rng.uniform(2.0, 4.5)
+            return self._rng.uniform(2.8, 5.2)
         if state in (MikuState.SIT_TASKBAR, MikuState.SIT_WINDOW):
             return self._rng.uniform(5.0, 11.0)
         if state == MikuState.DANCE_MIKU:
@@ -208,7 +247,7 @@ class MikuFSM:
         if state == MikuState.GREET:
             return 0.9
         if state == MikuState.LAND:
-            return 0.22
+            return 6.0 / 18.0
         if state == MikuState.JUMP_OFF_WINDOW:
             return 0.15
         return 3.0
@@ -218,6 +257,7 @@ class MikuFSM:
         events = TickEvents()
         if self.state in (MikuState.DRAG, MikuState.FALL, MikuState.HIDDEN_FULLSCREEN):
             return events
+        self._queued_state = None
         if self.target_window_hwnd is not None and not self._can_stand_on_target_window:
             # Not enough headroom to stand on this window -> stay seated and still say hi!
             events.sounds.append("greet")
@@ -235,6 +275,7 @@ class MikuFSM:
         self._ignore_hwnd_until_land = None
         self._center_return_timer = None
         self._returning_to_zone = False
+        self._queued_state = None
         self.body.set_velocity(0.0, 0.0)
         changed, zch = self._enter_state(MikuState.DRAG)
         events.state_changed = changed
@@ -354,6 +395,58 @@ class MikuFSM:
         self._jump_target_hwnd = win.hwnd
         self.facing_right = target_x >= self.body.x
 
+    def _route_smooth_transition(self, target: MikuState, events: TickEvents) -> None:
+        """Insert intermediate transition animations (sit_down, stand_up, turn_to_walk, stop_walk, fall_asleep, wake_up)."""
+        cur = self.state
+        if cur == target:
+            self.state_timer = self._default_duration(target)
+            self._state_duration = self.state_timer
+            return
+
+        # 1. From SLEEP -> always WAKE_UP first
+        if cur == MikuState.SLEEP:
+            self._queued_state = target
+            changed, zch = self._enter_state(MikuState.WAKE_UP)
+            events.state_changed |= changed
+            events.zorder_changed |= zch
+            return
+
+        # 2. From WALK -> always STOP_WALK first
+        if cur == MikuState.WALK:
+            self._queued_state = target
+            changed, zch = self._enter_state(MikuState.STOP_WALK)
+            events.state_changed |= changed
+            events.zorder_changed |= zch
+            return
+
+        # 3. From SIT_TASKBAR -> SLEEP uses FALL_ASLEEP; -> standing states use STAND_UP
+        if cur == MikuState.SIT_TASKBAR:
+            if target == MikuState.SLEEP:
+                self._queued_state = MikuState.SLEEP
+                changed, zch = self._enter_state(MikuState.FALL_ASLEEP)
+            else:
+                self._queued_state = target
+                changed, zch = self._enter_state(MikuState.STAND_UP)
+            events.state_changed |= changed
+            events.zorder_changed |= zch
+            return
+
+        # 4. From standing states (IDLE / LAND / etc.)
+        if target == MikuState.WALK:
+            self._queued_state = MikuState.WALK
+            changed, zch = self._enter_state(MikuState.TURN_TO_WALK)
+        elif target == MikuState.SIT_TASKBAR:
+            self._queued_state = MikuState.SIT_TASKBAR
+            changed, zch = self._enter_state(MikuState.SIT_DOWN)
+        elif target == MikuState.SLEEP:
+            self._queued_state = MikuState.SLEEP
+            changed, zch = self._enter_state(MikuState.SIT_DOWN)
+        else:
+            self._queued_state = None
+            changed, zch = self._enter_state(target)
+        events.state_changed |= changed
+        events.zorder_changed |= zch
+
     def _choose_next_autonomous_state(
         self,
         work_area: Rect,
@@ -362,9 +455,12 @@ class MikuFSM:
     ) -> None:
         if self.sit_only_mode:
             target = MikuState.SIT_WINDOW if self.target_window_hwnd is not None else MikuState.SIT_TASKBAR
-            changed, zch = self._enter_state(target)
-            events.state_changed |= changed
-            events.zorder_changed |= zch
+            if target == MikuState.SIT_TASKBAR and self.state != MikuState.SIT_TASKBAR:
+                self._route_smooth_transition(MikuState.SIT_TASKBAR, events)
+            else:
+                changed, zch = self._enter_state(target)
+                events.state_changed |= changed
+                events.zorder_changed |= zch
             return
 
         # If currently sitting on a window, either keep sitting or jump off occasionally
@@ -372,18 +468,21 @@ class MikuFSM:
             roll = self._rng.random()
             if roll < 0.70:
                 self.state_timer = self._default_duration(MikuState.SIT_WINDOW)
+                self._state_duration = self.state_timer
             else:
                 self._trigger_jump_off(events)
             return
 
-        # Small chance to jump onto a nearby suitable window from the taskbar
+        # Small chance to jump onto a nearby suitable window from the taskbar (only when upright)
         if (
             windows
+            and self.state in (MikuState.IDLE, MikuState.WALK)
             and is_x_in_allowed_zone(self.body.x, self.miku_width, work_area, self.zones)
             and self._rng.random() < self.window_jump_chance
         ):
             candidate = self._find_jump_candidate(work_area, windows)
             if candidate is not None:
+                self._queued_state = None
                 self._start_jump_to_window(candidate, work_area)
                 changed, zch = self._enter_state(MikuState.JUMP_TO_WINDOW, duration=self.JUMP_DURATION)
                 events.state_changed |= changed
@@ -416,9 +515,7 @@ class MikuFSM:
         elif selected == MikuState.DANCE_MIKU:
             events.sounds.append("dance")
 
-        changed, zch = self._enter_state(selected)
-        events.state_changed |= changed
-        events.zorder_changed |= zch
+        self._route_smooth_transition(selected, events)
 
     def _trigger_jump_off(self, events: TickEvents) -> None:
         self._ignore_hwnd_until_land = self.target_window_hwnd
@@ -563,18 +660,24 @@ class MikuFSM:
 
         # 5. Grounding alignment & screen-zone return logic on taskbar
         if self.target_window_hwnd is None:
-            if self.state in (MikuState.SIT_TASKBAR, MikuState.SLEEP, MikuState.TRACK_MOUSE_SIT):
-                # Seat hips right on the top edge of the taskbar so legs dangle naturally
-                self.body.y = float(work_area.bottom - self.sit_anchor_height)
-            elif self.state in (
+            if self.state in (
+                MikuState.SIT_TASKBAR,
+                MikuState.SLEEP,
+                MikuState.FALL_ASLEEP,
+                MikuState.WAKE_UP,
+                MikuState.TRACK_MOUSE_SIT,
+                MikuState.SIT_DOWN,
+                MikuState.STAND_UP,
                 MikuState.IDLE,
+                MikuState.TURN_TO_WALK,
+                MikuState.STOP_WALK,
                 MikuState.LAND,
                 MikuState.GREET,
                 MikuState.DANCE_MIKU,
                 MikuState.SPECIAL_LEEK,
                 MikuState.TRACK_MOUSE,
             ):
-                self.body.y = float(work_area.bottom - self.miku_height)
+                self.body.y = float(work_area.bottom - self._current_anchor_height())
 
             # Check whether Miku is outside allowed zones on the taskbar (moved or fallen to center)
             if not self._returning_to_zone:
@@ -593,9 +696,7 @@ class MikuFSM:
                             self._returning_to_zone = True
                             self.walk_dir = 1 if self._return_target_x >= self.body.x else -1
                             self.facing_right = self.walk_dir > 0
-                            changed, zch = self._enter_state(MikuState.WALK, duration=30.0)
-                            events.state_changed |= changed
-                            events.zorder_changed |= zch
+                            self._route_smooth_transition(MikuState.WALK, events)
 
         # 5b. Walking along taskbar (either returning to nearest zone, or patrolling inside allowed zone)
         if self.state == MikuState.WALK:
@@ -607,9 +708,7 @@ class MikuFSM:
                     self._returning_to_zone = False
                     self._center_return_timer = None
                     target = MikuState.SIT_TASKBAR if self.sit_only_mode else MikuState.IDLE
-                    changed, zch = self._enter_state(target)
-                    events.state_changed |= changed
-                    events.zorder_changed |= zch
+                    self._route_smooth_transition(target, events)
                     return events
                 self.walk_dir = 1 if diff > 0 else -1
                 self.facing_right = self.walk_dir > 0
@@ -620,9 +719,7 @@ class MikuFSM:
             min_x, max_x = get_walk_bounds_for_x(self.body.x, self.miku_width, work_area, self.zones)
             if max_x <= min_x + 2.0:
                 self.body.set_position(min_x, float(work_area.bottom - self.miku_height))
-                changed, zch = self._enter_state(MikuState.IDLE)
-                events.state_changed |= changed
-                events.zorder_changed |= zch
+                self._route_smooth_transition(MikuState.IDLE, events)
                 return events
 
             next_x = self.body.x + self.walk_dir * self.WALK_SPEED * dt
@@ -636,23 +733,81 @@ class MikuFSM:
                 self.facing_right = False
             self.body.set_position(next_x, float(work_area.bottom - self.miku_height))
 
-        # 6. Timed state expiration
+        # 6. Timed state expiration & intermediate transition chaining
         self.state_timer -= dt
+        if self.target_window_hwnd is None and self.state in (MikuState.SIT_DOWN, MikuState.STAND_UP):
+            self.body.y = float(work_area.bottom - self._current_anchor_height())
         if self.state_timer <= 0.0:
-            if self.state == MikuState.LAND:
-                target = MikuState.SIT_TASKBAR if self.sit_only_mode else MikuState.IDLE
-                changed, zch = self._enter_state(target)
+            if self.state == MikuState.TURN_TO_WALK:
+                walk_dur = 30.0 if self._returning_to_zone else None
+                self._queued_state = None
+                changed, zch = self._enter_state(MikuState.WALK, duration=walk_dur)
                 events.state_changed |= changed
                 events.zorder_changed |= zch
+            elif self.state == MikuState.STOP_WALK:
+                nxt = self._queued_state or MikuState.IDLE
+                self._queued_state = None
+                if nxt in (MikuState.SIT_TASKBAR, MikuState.SLEEP):
+                    self._queued_state = nxt
+                    changed, zch = self._enter_state(MikuState.SIT_DOWN)
+                else:
+                    changed, zch = self._enter_state(MikuState.IDLE)
+                events.state_changed |= changed
+                events.zorder_changed |= zch
+            elif self.state == MikuState.SIT_DOWN:
+                nxt = self._queued_state or MikuState.SIT_TASKBAR
+                self._queued_state = None
+                if nxt == MikuState.SLEEP:
+                    self._queued_state = MikuState.SLEEP
+                    changed, zch = self._enter_state(MikuState.FALL_ASLEEP)
+                else:
+                    changed, zch = self._enter_state(MikuState.SIT_TASKBAR)
+                events.state_changed |= changed
+                events.zorder_changed |= zch
+            elif self.state == MikuState.STAND_UP:
+                nxt = self._queued_state or MikuState.IDLE
+                self._queued_state = None
+                if nxt == MikuState.WALK:
+                    self._queued_state = MikuState.WALK
+                    changed, zch = self._enter_state(MikuState.TURN_TO_WALK)
+                else:
+                    changed, zch = self._enter_state(MikuState.IDLE)
+                events.state_changed |= changed
+                events.zorder_changed |= zch
+            elif self.state == MikuState.FALL_ASLEEP:
+                self._queued_state = None
+                changed, zch = self._enter_state(MikuState.SLEEP)
+                events.state_changed |= changed
+                events.zorder_changed |= zch
+            elif self.state == MikuState.WAKE_UP:
+                nxt = self._queued_state or MikuState.SIT_TASKBAR
+                self._queued_state = None
+                if nxt in (MikuState.IDLE, MikuState.WALK):
+                    self._queued_state = nxt
+                    changed, zch = self._enter_state(MikuState.STAND_UP)
+                else:
+                    changed, zch = self._enter_state(MikuState.SIT_TASKBAR)
+                events.state_changed |= changed
+                events.zorder_changed |= zch
+            elif self.state == MikuState.LAND:
+                if self.sit_only_mode:
+                    self._route_smooth_transition(MikuState.SIT_TASKBAR, events)
+                else:
+                    changed, zch = self._enter_state(MikuState.IDLE)
+                    events.state_changed |= changed
+                    events.zorder_changed |= zch
             elif self.state == MikuState.GREET:
                 target = (
                     MikuState.SIT_WINDOW
                     if self.target_window_hwnd is not None
                     else (MikuState.SIT_TASKBAR if self.sit_only_mode else MikuState.IDLE)
                 )
-                changed, zch = self._enter_state(target)
-                events.state_changed |= changed
-                events.zorder_changed |= zch
+                if target == MikuState.SIT_TASKBAR:
+                    self._route_smooth_transition(MikuState.SIT_TASKBAR, events)
+                else:
+                    changed, zch = self._enter_state(target)
+                    events.state_changed |= changed
+                    events.zorder_changed |= zch
             else:
                 self._choose_next_autonomous_state(work_area, windows, events)
 

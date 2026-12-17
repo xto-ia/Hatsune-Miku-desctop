@@ -291,7 +291,10 @@ class AvatarWindow(QWidget):
                 else:
                     self._anim_frame_idx = min(frame_count - 1, self._anim_frame_idx + 1)
             frame_idx = self._anim_frame_idx
-            flip_x = self.fsm.state == MikuState.WALK and not self.fsm.facing_right
+            flip_x = (
+                self.fsm.state in (MikuState.WALK, MikuState.TURN_TO_WALK, MikuState.STOP_WALK)
+                and not self.fsm.facing_right
+            )
 
         # Update window position only when moved
         nx, ny = int(round(self.fsm.x)), int(round(self.fsm.y))
@@ -416,7 +419,9 @@ class AvatarWindow(QWidget):
     STANDING_SHADOW_STATES = frozenset(
         {
             MikuState.IDLE,
+            MikuState.TURN_TO_WALK,
             MikuState.WALK,
+            MikuState.STOP_WALK,
             MikuState.LAND,
             MikuState.GREET,
             MikuState.DANCE_MIKU,

@@ -17,8 +17,8 @@
     },
     "walk": {
       "file": "walk.png",
-      "frames": 8,
-      "fps": 14,
+      "frames": 16,
+      "fps": 16,
       "loop": true
     },
     "sit_taskbar": {
@@ -47,8 +47,8 @@
     },
     "land": {
       "file": "land.png",
-      "frames": 3,
-      "fps": 16,
+      "frames": 6,
+      "fps": 18,
       "loop": false
     },
     "jump_to_window": {
@@ -102,6 +102,42 @@
       "loop": false,
       "grid_cols": 5,
       "grid_rows": 3
+    },
+    "turn_to_walk": {
+      "file": "turn_to_walk.png",
+      "frames": 5,
+      "fps": 18,
+      "loop": false
+    },
+    "stop_walk": {
+      "file": "stop_walk.png",
+      "frames": 5,
+      "fps": 18,
+      "loop": false
+    },
+    "sit_down": {
+      "file": "sit_down.png",
+      "frames": 6,
+      "fps": 16,
+      "loop": false
+    },
+    "stand_up": {
+      "file": "stand_up.png",
+      "frames": 6,
+      "fps": 16,
+      "loop": false
+    },
+    "fall_asleep": {
+      "file": "fall_asleep.png",
+      "frames": 6,
+      "fps": 10,
+      "loop": false
+    },
+    "wake_up": {
+      "file": "wake_up.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": false
     }
   },
   "sit_head_anchor": [
