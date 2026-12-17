@@ -100,6 +100,7 @@ class AvatarWindow(QWidget):
         self._last_tick_time = time.perf_counter()
         self._last_painted_pos = (int(round(self.fsm.x)), int(round(self.fsm.y)))
         self._last_painted_key: tuple[str, int, bool] | None = None
+        self._last_shadow_visible: bool = False
 
         # Main render/logic timer (stopped completely when hidden)
         self._tick_timer = QTimer(self)
@@ -265,9 +266,10 @@ class AvatarWindow(QWidget):
 
         if events.zorder_changed:
             self._sync_zorder(force=True)
-        elif self.fsm.target_window_hwnd is not None and not self.fsm.needs_topmost:
-            # Fast single-GetWindow check: keeps Miku in front of target_hwnd after user clicks/moves it,
-            # while still allowing any other window above target_hwnd to occlude her.
+        else:
+            # Fast Z-order guard:
+            # - On a window: keeps Miku in front of target_hwnd after moving it, while other windows still cover her.
+            # - On taskbar (TOPMOST): keeps Miku in front of Shell_TrayWnd if user clicked the taskbar.
             self._sync_zorder(force=False)
 
         # Advance animation frame
@@ -297,7 +299,7 @@ class AvatarWindow(QWidget):
             self.move(nx, ny)
             self._last_painted_pos = (nx, ny)
 
-        # Update physical pendulum angle during DRAG, subtle cartoon lean in FALL, or decay to 0
+        # Update physical pendulum angle during DRAG, subtle cartoon lean in FALL, or upright immediately on ground
         prev_angle = self._render_angle_deg
         if self._is_dragging and self.fsm.state == MikuState.DRAG:
             self._render_angle_deg = self._pendulum.step(dt)
@@ -305,17 +307,21 @@ class AvatarWindow(QWidget):
             # Playful cartoon tilt leaning into horizontal travel during throw arc
             target_lean = max(-16.0, min(16.0, self.fsm.body.vx * 0.014))
             self._render_angle_deg += (target_lean - self._render_angle_deg) * min(1.0, dt * 10.0)
-        elif abs(self._render_angle_deg) > 0.05:
-            self._render_angle_deg = self._pendulum.decay_to_zero(dt, rate=11.0)
         else:
+            # Grounded / standing / sitting -> snap upright immediately so shadow appears with zero lag
             self._render_angle_deg = 0.0
+            self._pendulum.angle_rad = 0.0
+            self._pendulum.angular_vel = 0.0
 
-        # Repaint only when frame or physical swing angle actually changed (saves CPU in static states)
+        # Repaint when frame, physical swing angle, or contact shadow visibility changed
         frame_key = (anim_name, frame_idx, flip_x)
+        shadow_visible = self.should_draw_ground_shadow()
         angle_changed = abs(self._render_angle_deg - prev_angle) >= 0.15
-        if frame_key != self._last_painted_key or angle_changed:
+        shadow_changed = shadow_visible != self._last_shadow_visible
+        if frame_key != self._last_painted_key or angle_changed or shadow_changed:
             self._current_pixmap = self._sprites.get_frame(anim_name, frame_idx, flip_x=flip_x)
             self._last_painted_key = frame_key
+            self._last_shadow_visible = shadow_visible
             self.update()
 
     # --- Mouse interaction (LMB click = greet, LMB drag = grab/throw, RMB = ignored) ---
@@ -420,10 +426,9 @@ class AvatarWindow(QWidget):
     )
 
     def should_draw_ground_shadow(self) -> bool:
-        """Return True when Miku is standing on a surface so a soft contact shadow grounds her."""
+        """Return True when Miku is standing on a surface so a soft contact shadow grounds her immediately."""
         return (
             not self._is_dragging
-            and abs(self._render_angle_deg) < 0.15
             and self.fsm.state in self.STANDING_SHADOW_STATES
         )
 

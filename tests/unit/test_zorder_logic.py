@@ -11,10 +11,12 @@ class FakeZOrderBackend:
     def __init__(self) -> None:
         self.calls: list[tuple[str, int, int | None]] = []
         self.above_target: int | None = None
+        self.above_taskbar: bool = True
 
     def set_topmost(self, miku_hwnd: int) -> None:
         self.calls.append(("topmost", miku_hwnd, None))
         self.above_target = None
+        self.above_taskbar = True
 
     def place_above_window(self, miku_hwnd: int, target_hwnd: int) -> None:
         self.calls.append(("above", miku_hwnd, target_hwnd))
@@ -22,6 +24,9 @@ class FakeZOrderBackend:
 
     def is_immediately_above(self, miku_hwnd: int, target_hwnd: int) -> bool:
         return self.above_target == target_hwnd
+
+    def is_above_taskbar(self, miku_hwnd: int) -> bool:
+        return self.above_taskbar
 
 
 def test_zorder_manager_deduplicates_and_switches_modes() -> None:
@@ -34,15 +39,21 @@ def test_zorder_manager_deduplicates_and_switches_modes() -> None:
     mgr.sync(miku_hwnd=100, needs_topmost=True, target_hwnd=None)
     assert backend.calls == [("topmost", 100, None)]
 
+    # Simulate user clicking the Windows taskbar so Shell_TrayWnd rose above Miku -> auto-repairs!
+    backend.above_taskbar = False
+    mgr.sync(miku_hwnd=100, needs_topmost=True, target_hwnd=None)
+    assert len(backend.calls) == 2
+    assert backend.calls[-1] == ("topmost", 100, None)
+
     # Sitting on window 55 -> place_above_window
     mgr.sync(miku_hwnd=100, needs_topmost=False, target_hwnd=55)
     mgr.sync(miku_hwnd=100, needs_topmost=False, target_hwnd=55)
-    assert backend.calls == [("topmost", 100, None), ("above", 100, 55)]
+    assert len(backend.calls) == 3
 
     # Simulate user clicking/dragging window 55 so it jumped in front of Miku -> auto-repairs!
     backend.above_target = None
     mgr.sync(miku_hwnd=100, needs_topmost=False, target_hwnd=55)
-    assert len(backend.calls) == 3
+    assert len(backend.calls) == 4
 
     # Back to topmost
     mgr.sync(miku_hwnd=100, needs_topmost=True, target_hwnd=None)

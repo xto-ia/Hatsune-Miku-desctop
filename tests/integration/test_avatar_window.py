@@ -48,6 +48,9 @@ class DummyZOrderBackend:
     def is_immediately_above(self, miku_hwnd: int, target_hwnd: int) -> bool:
         return True
 
+    def is_above_taskbar(self, miku_hwnd: int) -> bool:
+        return True
+
 
 def _make_avatar(qtbot, temp_assets_dir: Path, work_area: Rect, cfg: AppConfig | None = None) -> AvatarWindow:
     config = cfg or AppConfig(enabled=True, muted=True)

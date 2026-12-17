@@ -20,6 +20,8 @@ user32.SetWindowPos.argtypes = [
 user32.SetWindowPos.restype = wintypes.BOOL
 user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
 user32.GetWindow.restype = wintypes.HWND
+user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+user32.FindWindowW.restype = wintypes.HWND
 
 HWND_TOP = ctypes.c_void_p(0)
 HWND_TOPMOST = ctypes.c_void_p(-1)
@@ -47,6 +49,24 @@ class Win32ZOrderBackend:
             0,
             SWP_FLAGS,
         )
+
+    def is_above_taskbar(self, miku_hwnd: int) -> bool:
+        """Return False if the Windows Taskbar (Shell_TrayWnd) is currently above miku_hwnd in Z-order."""
+        if not miku_hwnd:
+            return True
+        taskbar_hwnd = user32.FindWindowW("Shell_TrayWnd", None)
+        if not taskbar_hwnd:
+            return True
+        # Walk windows above miku_hwnd (GW_HWNDPREV goes toward top of Z-order).
+        # If we encounter Shell_TrayWnd above Miku, Miku is behind the taskbar!
+        cur = user32.GetWindow(wintypes.HWND(miku_hwnd), GW_HWNDPREV)
+        steps = 0
+        while cur and steps < 64:
+            if cur == taskbar_hwnd:
+                return False
+            cur = user32.GetWindow(wintypes.HWND(cur), GW_HWNDPREV)
+            steps += 1
+        return True
 
     def is_immediately_above(self, miku_hwnd: int, target_hwnd: int) -> bool:
         """Return True if miku_hwnd is already the window directly above target_hwnd in Z-order."""
@@ -103,7 +123,8 @@ class ZOrderManager:
         if not miku_hwnd:
             return
         if needs_topmost or target_hwnd is None:
-            if force or self._last_mode != "topmost":
+            behind_taskbar = not self._backend.is_above_taskbar(miku_hwnd)
+            if force or behind_taskbar or self._last_mode != "topmost":
                 self._backend.set_topmost(miku_hwnd)
                 self._last_mode = "topmost"
                 self._last_target = None
