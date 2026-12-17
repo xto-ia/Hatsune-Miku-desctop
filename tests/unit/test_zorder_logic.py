@@ -54,3 +54,13 @@ def test_win32_window_tracker_smoke() -> None:
     assert work.width > 0 and work.height > 0
     windows = tracker.list_visible_windows()
     assert isinstance(windows, list)
+
+
+def test_dpi_scale_rect_conversion() -> None:
+    from miku_desktop.core.geometry import Rect
+    from miku_desktop.win32.window_tracker import _scale_rect
+
+    phys = Rect(0, 0, 1920, 1020)
+    logical = _scale_rect(phys, 1.25)
+    assert logical == Rect(0, 0, 1536, 816)
+    assert _scale_rect(phys, 1.0) == phys

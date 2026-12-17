@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import sys
 
 from PySide6.QtWidgets import QApplication
@@ -18,7 +19,29 @@ from miku_desktop.win32.window_tracker import Win32WindowTracker
 from miku_desktop.win32.zorder import ZOrderManager
 
 
+ERROR_ALREADY_EXISTS = 183
+SINGLE_INSTANCE_MUTEX = "Local\\HatsuneMikuDesktopMascot39"
+
+
+def _acquire_single_instance_mutex() -> int | None:
+    """Return mutex handle if this is the first instance, or None if already running."""
+    if sys.platform != "win32":
+        return 1
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.CreateMutexW(None, False, SINGLE_INSTANCE_MUTEX)
+    if not handle:
+        return None
+    if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+        kernel32.CloseHandle(handle)
+        return None
+    return int(handle)
+
+
 def main() -> int:
+    mutex_handle = _acquire_single_instance_mutex()
+    if mutex_handle is None:
+        return 0
+
     app = QApplication(sys.argv)
     app.setApplicationName("Hatsune Miku Desktop")
     app.setQuitOnLastWindowClosed(False)
@@ -26,9 +49,12 @@ def main() -> int:
     cfg_path = get_config_path()
     config = load_config(cfg_path)
 
+    primary_screen = app.primaryScreen()
+    dpi_scale = float(primary_screen.devicePixelRatio()) if primary_screen else None
+
     sprite_manager = SpriteManager(get_sprites_dir(), scale=config.scale)
     sound_manager = SoundManager(get_audio_dir(), volume=config.volume, muted=config.muted)
-    window_tracker = Win32WindowTracker()
+    window_tracker = Win32WindowTracker(dpi_scale=dpi_scale)
     zorder_manager = ZOrderManager()
 
     avatar = AvatarWindow(
@@ -99,7 +125,11 @@ def main() -> int:
     tray.show()
     avatar.start()
 
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        if sys.platform == "win32" and mutex_handle:
+            ctypes.windll.kernel32.CloseHandle(mutex_handle)
 
 
 if __name__ == "__main__":

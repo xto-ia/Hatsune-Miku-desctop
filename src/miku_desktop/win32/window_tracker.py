@@ -85,40 +85,74 @@ def _get_accurate_rect(hwnd: int) -> Rect | None:
     return Rect(int(rc.left), int(rc.top), int(rc.right), int(rc.bottom))
 
 
+def _detect_dpi_scale() -> float:
+    """Return system DPI scale factor (e.g. 1.25 for 125% Windows display scaling)."""
+    try:
+        dpi = int(user32.GetDpiForSystem())
+        if dpi > 0:
+            return dpi / 96.0
+    except Exception:
+        pass
+    return 1.0
+
+
+def _scale_rect(rect: Rect, dpi_scale: float) -> Rect:
+    """Convert physical Win32 pixels into Qt logical (DIP) coordinates."""
+    if abs(dpi_scale - 1.0) < 1e-3:
+        return rect
+    return Rect(
+        left=int(round(rect.left / dpi_scale)),
+        top=int(round(rect.top / dpi_scale)),
+        right=int(round(rect.right / dpi_scale)),
+        bottom=int(round(rect.bottom / dpi_scale)),
+    )
+
+
 class Win32WindowTracker:
     """Lightweight Windows API window tracker for single-monitor primary display."""
+
+    def __init__(self, dpi_scale: float | None = None) -> None:
+        self._dpi_scale = float(dpi_scale) if dpi_scale is not None else _detect_dpi_scale()
+
+    @property
+    def dpi_scale(self) -> float:
+        return self._dpi_scale
+
+    def _get_physical_screen_rect(self) -> Rect:
+        w = int(user32.GetSystemMetrics(SM_CXSCREEN))
+        h = int(user32.GetSystemMetrics(SM_CYSCREEN))
+        return Rect(0, 0, w, h)
 
     def get_work_area(self) -> Rect:
         rc = RECT()
         if user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rc), 0):
-            return Rect(int(rc.left), int(rc.top), int(rc.right), int(rc.bottom))
+            phys = Rect(int(rc.left), int(rc.top), int(rc.right), int(rc.bottom))
+            return _scale_rect(phys, self._dpi_scale)
         return self.get_screen_rect()
 
     def get_screen_rect(self) -> Rect:
-        w = int(user32.GetSystemMetrics(SM_CXSCREEN))
-        h = int(user32.GetSystemMetrics(SM_CYSCREEN))
-        return Rect(0, 0, w, h)
+        return _scale_rect(self._get_physical_screen_rect(), self._dpi_scale)
 
     def get_window_snapshot(self, hwnd: int) -> WindowSnapshot | None:
         if not hwnd or not user32.IsWindow(wintypes.HWND(hwnd)):
             return None
         if not user32.IsWindowVisible(wintypes.HWND(hwnd)) or _is_cloaked(hwnd):
             return None
-        rect = _get_accurate_rect(hwnd)
-        if rect is None or rect.width <= 0 or rect.height <= 0:
+        phys_rect = _get_accurate_rect(hwnd)
+        if phys_rect is None or phys_rect.width <= 0 or phys_rect.height <= 0:
             return None
         is_min = bool(user32.IsIconic(wintypes.HWND(hwnd)))
         is_max = bool(user32.IsZoomed(wintypes.HWND(hwnd)))
-        screen = self.get_screen_rect()
+        phys_screen = self._get_physical_screen_rect()
         is_fs = (
-            rect.left <= screen.left
-            and rect.top <= screen.top
-            and rect.right >= screen.right
-            and rect.bottom >= screen.bottom
+            phys_rect.left <= phys_screen.left
+            and phys_rect.top <= phys_screen.top
+            and phys_rect.right >= phys_screen.right
+            and phys_rect.bottom >= phys_screen.bottom
         )
         return WindowSnapshot(
             hwnd=int(hwnd),
-            rect=rect,
+            rect=_scale_rect(phys_rect, self._dpi_scale),
             title=_get_window_title(hwnd),
             is_visible=True,
             is_minimized=is_min,
@@ -129,7 +163,7 @@ class Win32WindowTracker:
     def list_visible_windows(self, exclude_hwnds: set[int] | None = None) -> list[WindowSnapshot]:
         excluded = exclude_hwnds or set()
         results: list[WindowSnapshot] = []
-        screen = self.get_screen_rect()
+        phys_screen = self._get_physical_screen_rect()
 
         @WNDENUMPROC
         def _callback(hwnd: int, _lparam: int) -> bool:
@@ -146,8 +180,8 @@ class Win32WindowTracker:
             if _is_cloaked(hwnd):
                 return True
 
-            rect = _get_accurate_rect(hwnd)
-            if rect is None or rect.width < 80 or rect.height < 40:
+            phys_rect = _get_accurate_rect(hwnd)
+            if phys_rect is None or phys_rect.width < 80 or phys_rect.height < 40:
                 return True
 
             title = _get_window_title(hwnd)
@@ -156,15 +190,15 @@ class Win32WindowTracker:
 
             is_max = bool(user32.IsZoomed(hwnd))
             is_fs = (
-                rect.left <= screen.left
-                and rect.top <= screen.top
-                and rect.right >= screen.right
-                and rect.bottom >= screen.bottom
+                phys_rect.left <= phys_screen.left
+                and phys_rect.top <= phys_screen.top
+                and phys_rect.right >= phys_screen.right
+                and phys_rect.bottom >= phys_screen.bottom
             )
             results.append(
                 WindowSnapshot(
                     hwnd=int(hwnd),
-                    rect=rect,
+                    rect=_scale_rect(phys_rect, self._dpi_scale),
                     title=title,
                     is_visible=True,
                     is_minimized=False,
@@ -187,14 +221,13 @@ class Win32WindowTracker:
             return False
         if not user32.IsWindowVisible(fg) or user32.IsIconic(fg):
             return False
-        rect = _get_accurate_rect(fg)
-        if rect is None:
+        phys_rect = _get_accurate_rect(fg)
+        if phys_rect is None:
             return False
-        screen = self.get_screen_rect()
-        # Fullscreen window covers entire screen (including taskbar area)
+        phys_screen = self._get_physical_screen_rect()
         return (
-            rect.left <= screen.left
-            and rect.top <= screen.top
-            and rect.right >= screen.right
-            and rect.bottom >= screen.bottom
+            phys_rect.left <= phys_screen.left
+            and phys_rect.top <= phys_screen.top
+            and phys_rect.right >= phys_screen.right
+            and phys_rect.bottom >= phys_screen.bottom
         )

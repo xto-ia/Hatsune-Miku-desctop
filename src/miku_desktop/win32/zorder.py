@@ -8,10 +8,22 @@ from ctypes import wintypes
 from miku_desktop.win32.types import ZOrderBackend
 
 user32 = ctypes.windll.user32
+user32.SetWindowPos.argtypes = [
+    wintypes.HWND,
+    ctypes.c_void_p,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    wintypes.UINT,
+]
+user32.SetWindowPos.restype = wintypes.BOOL
+user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetWindow.restype = wintypes.HWND
 
-HWND_TOP = 0
-HWND_TOPMOST = -1
-HWND_NOTOPMOST = -2
+HWND_TOP = ctypes.c_void_p(0)
+HWND_TOPMOST = ctypes.c_void_p(-1)
+HWND_NOTOPMOST = ctypes.c_void_p(-2)
 GW_HWNDPREV = 3
 
 SWP_NOSIZE = 0x0001
@@ -28,7 +40,7 @@ class Win32ZOrderBackend:
             return
         user32.SetWindowPos(
             wintypes.HWND(miku_hwnd),
-            wintypes.HWND(HWND_TOPMOST),
+            HWND_TOPMOST,
             0,
             0,
             0,
@@ -43,7 +55,7 @@ class Win32ZOrderBackend:
         # Ensure Miku is no longer TOPMOST
         user32.SetWindowPos(
             wintypes.HWND(miku_hwnd),
-            wintypes.HWND(HWND_NOTOPMOST),
+            HWND_NOTOPMOST,
             0,
             0,
             0,
@@ -51,14 +63,13 @@ class Win32ZOrderBackend:
             SWP_FLAGS,
         )
         # Find the window immediately above target_hwnd in Z-order
-        prev_hwnd = int(user32.GetWindow(wintypes.HWND(target_hwnd), GW_HWNDPREV))
+        prev_hwnd = user32.GetWindow(wintypes.HWND(target_hwnd), GW_HWNDPREV)
         if prev_hwnd == miku_hwnd:
-            # Already right above target_hwnd!
             return
-        insert_after = prev_hwnd if prev_hwnd else HWND_TOP
+        insert_after = ctypes.c_void_p(prev_hwnd) if prev_hwnd else HWND_TOP
         user32.SetWindowPos(
             wintypes.HWND(miku_hwnd),
-            wintypes.HWND(insert_after),
+            insert_after,
             0,
             0,
             0,
