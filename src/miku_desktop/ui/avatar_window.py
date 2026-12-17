@@ -66,6 +66,7 @@ class AvatarWindow(QWidget):
             miku_width=w,
             miku_height=h,
             sit_only_mode=config.sit_only_mode,
+            sit_hips_ratio=self._sprites.sit_hips_ratio,
         )
         self.move(int(round(self.fsm.x)), int(round(self.fsm.y)))
 

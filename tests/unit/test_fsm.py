@@ -98,3 +98,21 @@ def test_mouse_proximity_enters_and_exits_track_mouse(work_area: Rect) -> None:
     far_cursor = Point(x=50, y=50)
     fsm.update(0.05, work_area, [], cursor_pos=far_cursor)
     assert fsm.state == MikuState.IDLE
+
+
+def test_sit_hips_ratio_seats_hips_on_window_top(work_area: Rect) -> None:
+    win = WindowSnapshot(hwnd=77, rect=Rect(300, 400, 900, 800), title="Browser")
+    fsm = MikuFSM(
+        x=480,
+        y=266,
+        miku_width=200,
+        miku_height=200,
+        sit_hips_ratio=0.67,
+        rng=random.Random(1),
+    )
+    fsm.on_drag_start()
+    fsm.on_drag_move(480.0, 266.0)
+    fsm.on_drag_release(0.0, 0.0, work_area, [win])
+    assert fsm.state == MikuState.SIT_WINDOW
+    # Hips rest at win.rect.top (400), legs dangle 66px below!
+    assert abs(fsm.y - (400.0 - 200.0 * 0.67)) < 1e-3

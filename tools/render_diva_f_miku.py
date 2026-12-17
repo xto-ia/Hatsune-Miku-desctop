@@ -21,7 +21,8 @@ FBX_PATH = TEX_DIR / "Hatsune Miku (project diva f ).fbx"
 OUT_DIR = ROOT_DIR / "assets" / "sprites"
 TMP_DIR = OUT_DIR / "_tmp_3d"
 
-FRAME_SIZE = 224
+FRAME_SIZE = 512
+DISPLAY_SIZE = 220
 
 # Exact material -> texture mapping extracted from PDF Diva Miku.pmd
 MAT_TEX = {
@@ -74,7 +75,7 @@ def setup_scene() -> tuple[bpy.types.Object, bpy.types.Object]:
         else:
             bsdf.inputs["Base Color"].default_value = color
 
-    # Render engine settings (EEVEE, transparent background, Standard view transform for true anime colors)
+    # Render engine settings (EEVEE HQ, transparent background, Standard view transform for true anime colors)
     scene = bpy.context.scene
     scene.render.engine = "BLENDER_EEVEE"
     scene.render.film_transparent = True
@@ -83,6 +84,12 @@ def setup_scene() -> tuple[bpy.types.Object, bpy.types.Object]:
     scene.render.resolution_x = FRAME_SIZE
     scene.render.resolution_y = FRAME_SIZE
     scene.render.resolution_percentage = 100
+    scene.render.filter_size = 1.5
+    if hasattr(scene, "eevee"):
+        if hasattr(scene.eevee, "taa_render_samples"):
+            scene.eevee.taa_render_samples = 64
+        if hasattr(scene.eevee, "use_gtao"):
+            scene.eevee.use_gtao = True
     scene.view_settings.view_transform = "Standard"
     scene.view_settings.look = "None"
     scene.view_settings.exposure = -0.15
@@ -436,7 +443,10 @@ def main() -> None:
     manifest = {
         "frame_width": FRAME_SIZE,
         "frame_height": FRAME_SIZE,
+        "display_width": DISPLAY_SIZE,
+        "display_height": DISPLAY_SIZE,
         "head_anchor": [0.5, 0.22],
+        "sit_hips_ratio": 0.67,
         "animations": {},
     }
 

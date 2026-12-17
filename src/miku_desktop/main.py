@@ -52,7 +52,11 @@ def main() -> int:
     primary_screen = app.primaryScreen()
     dpi_scale = float(primary_screen.devicePixelRatio()) if primary_screen else None
 
-    sprite_manager = SpriteManager(get_sprites_dir(), scale=config.scale)
+    sprite_manager = SpriteManager(
+        get_sprites_dir(),
+        scale=config.scale,
+        device_pixel_ratio=dpi_scale or 1.0,
+    )
     sound_manager = SoundManager(get_audio_dir(), volume=config.volume, muted=config.muted)
     window_tracker = Win32WindowTracker(dpi_scale=dpi_scale)
     zorder_manager = ZOrderManager()

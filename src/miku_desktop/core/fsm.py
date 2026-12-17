@@ -60,6 +60,7 @@ class MikuFSM:
         miku_height: int = 160,
         sit_only_mode: bool = False,
         window_jump_chance: float = 0.14,
+        sit_hips_ratio: float = 1.0,
         rng: random.Random | None = None,
     ) -> None:
         self.body = PhysicsBody(x=x, y=y)
@@ -67,6 +68,7 @@ class MikuFSM:
         self.miku_height = miku_height
         self.sit_only_mode = sit_only_mode
         self.window_jump_chance = window_jump_chance
+        self.sit_hips_ratio = max(0.3, min(1.0, float(sit_hips_ratio)))
         self._rng = rng or random.Random()
 
         self.state: MikuState = MikuState.IDLE
@@ -98,6 +100,11 @@ class MikuFSM:
     @property
     def y(self) -> float:
         return self.body.y
+
+    @property
+    def sit_anchor_height(self) -> float:
+        """Vertical offset from sprite top down to Miku's hips when sitting (so legs dangle over edges)."""
+        return self.miku_height * self.sit_hips_ratio
 
     @property
     def needs_topmost(self) -> bool:
@@ -238,20 +245,23 @@ class MikuFSM:
         return events
 
     def _find_snap_window(self, work_area: Rect, windows: list[WindowSnapshot]) -> WindowSnapshot | None:
-        """Find a suitable window whose top edge is right under Miku's feet."""
+        """Find a suitable window whose top edge is near Miku's hips or feet."""
         feet_y = self.body.y + self.miku_height
+        hips_y = self.body.y + self.sit_anchor_height
         center_x = self.body.x + self.miku_width / 2.0
         for win in windows:
             if not is_window_suitable_for_sitting(win, self.miku_width, self.miku_height, work_area):
                 continue
-            if win.rect.left <= center_x <= win.rect.right and abs(feet_y - win.rect.top) <= 36:
+            if win.rect.left <= center_x <= win.rect.right and (
+                abs(hips_y - win.rect.top) <= 46 or abs(feet_y - win.rect.top) <= 46
+            ):
                 return win
         return None
 
     def _attach_to_window(self, win: WindowSnapshot, work_area: Rect) -> None:
         self.target_window_hwnd = win.hwnd
         clamped_x = clamp_x_on_window(self.body.x, self.miku_width, win.rect, work_area)
-        self.body.set_position(clamped_x, float(win.rect.top - self.miku_height))
+        self.body.set_position(clamped_x, float(win.rect.top - self.sit_anchor_height))
         self._window_offset_x = clamped_x - win.rect.left
 
     def _find_jump_candidate(self, work_area: Rect, windows: list[WindowSnapshot]) -> WindowSnapshot | None:
@@ -274,7 +284,7 @@ class MikuFSM:
             win.rect,
             work_area,
         )
-        target_y = float(win.rect.top - self.miku_height)
+        target_y = float(win.rect.top - self.sit_anchor_height)
         self._jump_start = (self.body.x, self.body.y)
         self._jump_end = (target_x, target_y)
         self._jump_elapsed = 0.0
@@ -382,7 +392,7 @@ class MikuFSM:
                 self._trigger_jump_off(events)
                 return events
 
-            self.body.set_position(new_x, float(win.rect.top - self.miku_height))
+            self.body.set_position(new_x, float(win.rect.top - self.sit_anchor_height))
 
         # 2. Active physics fall
         if self.state == MikuState.FALL:
@@ -464,7 +474,22 @@ class MikuFSM:
             if self.state == MikuState.TRACK_MOUSE:
                 return events
 
-        # 5. Walking along taskbar
+        # 5. Grounding alignment on taskbar (hips on taskbar when sitting/sleeping, boots on taskbar when standing)
+        if self.target_window_hwnd is None:
+            if self.state in (MikuState.SIT_TASKBAR, MikuState.SLEEP):
+                # Seat hips right on the top edge of the taskbar so legs dangle naturally
+                self.body.y = float(work_area.bottom - self.sit_anchor_height)
+            elif self.state in (
+                MikuState.IDLE,
+                MikuState.LAND,
+                MikuState.GREET,
+                MikuState.DANCE_MIKU,
+                MikuState.SPECIAL_LEEK,
+                MikuState.TRACK_MOUSE,
+            ):
+                self.body.y = float(work_area.bottom - self.miku_height)
+
+        # 5b. Walking along taskbar
         if self.state == MikuState.WALK:
             next_x = self.body.x + self.walk_dir * self.WALK_SPEED * dt
             if next_x <= work_area.left:

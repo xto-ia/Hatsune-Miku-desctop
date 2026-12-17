@@ -24,12 +24,21 @@ class AnimationMeta:
 class SpriteManager:
     """Loads sprite sheets from animations.json and caches pre-scaled QPixmaps."""
 
-    def __init__(self, sprites_dir: Path, scale: float = 1.0) -> None:
+    def __init__(
+        self,
+        sprites_dir: Path,
+        scale: float = 1.0,
+        device_pixel_ratio: float = 1.0,
+    ) -> None:
         self._sprites_dir = sprites_dir
         self._scale = float(scale)
+        self._dpr = max(1.0, float(device_pixel_ratio))
         self.base_width = 160
         self.base_height = 160
+        self.display_width = 160
+        self.display_height = 160
         self.head_anchor: tuple[float, float] = (0.5, 0.30)
+        self.sit_hips_ratio: float = 1.0
         self._meta: dict[str, AnimationMeta] = {}
 
         # Raw unscaled QImages per animation (decoded once lazily)
@@ -47,6 +56,9 @@ class SpriteManager:
         data = json.loads(manifest_path.read_text(encoding="utf-8"))
         self.base_width = int(data.get("frame_width", 160))
         self.base_height = int(data.get("frame_height", 160))
+        self.display_width = int(data.get("display_width", self.base_width))
+        self.display_height = int(data.get("display_height", self.base_height))
+        self.sit_hips_ratio = float(data.get("sit_hips_ratio", 1.0))
         anchor = data.get("head_anchor", [0.5, 0.30])
         if isinstance(anchor, list) and len(anchor) == 2:
             self.head_anchor = (float(anchor[0]), float(anchor[1]))
@@ -68,8 +80,8 @@ class SpriteManager:
 
     def scaled_size(self) -> tuple[int, int]:
         return (
-            max(16, int(round(self.base_width * self._scale))),
-            max(16, int(round(self.base_height * self._scale))),
+            max(16, int(round(self.display_width * self._scale))),
+            max(16, int(round(self.display_height * self._scale))),
         )
 
     def set_scale(self, new_scale: float) -> None:
@@ -120,17 +132,27 @@ class SpriteManager:
             return []
 
         w, h = self.scaled_size()
+        phys_w = max(16, int(round(w * self._dpr)))
+        phys_h = max(16, int(round(h * self._dpr)))
         pixmaps: list[QPixmap] = []
         flip_transform = QTransform().scale(-1.0, 1.0)
         for img in raw:
             scaled_img = (
-                img.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                if (img.width() != w or img.height() != h)
+                img.scaled(
+                    phys_w,
+                    phys_h,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                if (img.width() != phys_w or img.height() != phys_h)
                 else img
             )
             if flip_x:
                 scaled_img = scaled_img.transformed(flip_transform)
-            pixmaps.append(QPixmap.fromImage(scaled_img))
+            pm = QPixmap.fromImage(scaled_img)
+            if self._dpr != 1.0:
+                pm.setDevicePixelRatio(self._dpr)
+            pixmaps.append(pm)
 
         self._scaled_cache[key] = pixmaps
         self.rescale_count += 1
