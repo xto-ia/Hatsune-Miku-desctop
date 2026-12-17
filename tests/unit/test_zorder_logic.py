@@ -10,12 +10,18 @@ from miku_desktop.win32.zorder import ZOrderManager
 class FakeZOrderBackend:
     def __init__(self) -> None:
         self.calls: list[tuple[str, int, int | None]] = []
+        self.above_target: int | None = None
 
     def set_topmost(self, miku_hwnd: int) -> None:
         self.calls.append(("topmost", miku_hwnd, None))
+        self.above_target = None
 
     def place_above_window(self, miku_hwnd: int, target_hwnd: int) -> None:
         self.calls.append(("above", miku_hwnd, target_hwnd))
+        self.above_target = target_hwnd
+
+    def is_immediately_above(self, miku_hwnd: int, target_hwnd: int) -> bool:
+        return self.above_target == target_hwnd
 
 
 def test_zorder_manager_deduplicates_and_switches_modes() -> None:
@@ -33,8 +39,9 @@ def test_zorder_manager_deduplicates_and_switches_modes() -> None:
     mgr.sync(miku_hwnd=100, needs_topmost=False, target_hwnd=55)
     assert backend.calls == [("topmost", 100, None), ("above", 100, 55)]
 
-    # Force re-sync (e.g. foreground window changed)
-    mgr.sync(miku_hwnd=100, needs_topmost=False, target_hwnd=55, force=True)
+    # Simulate user clicking/dragging window 55 so it jumped in front of Miku -> auto-repairs!
+    backend.above_target = None
+    mgr.sync(miku_hwnd=100, needs_topmost=False, target_hwnd=55)
     assert len(backend.calls) == 3
 
     # Back to topmost

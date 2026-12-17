@@ -48,6 +48,13 @@ class Win32ZOrderBackend:
             SWP_FLAGS,
         )
 
+    def is_immediately_above(self, miku_hwnd: int, target_hwnd: int) -> bool:
+        """Return True if miku_hwnd is already the window directly above target_hwnd in Z-order."""
+        if not miku_hwnd or not target_hwnd:
+            return False
+        prev_hwnd = user32.GetWindow(wintypes.HWND(target_hwnd), GW_HWNDPREV)
+        return prev_hwnd == miku_hwnd
+
     def place_above_window(self, miku_hwnd: int, target_hwnd: int) -> None:
         """Place Miku directly above target_hwnd in Z-order so windows above target naturally cover her."""
         if not miku_hwnd or not target_hwnd:
@@ -101,7 +108,8 @@ class ZOrderManager:
                 self._last_mode = "topmost"
                 self._last_target = None
         else:
-            if force or self._last_mode != "above" or self._last_target != target_hwnd:
+            needs_repair = not self._backend.is_immediately_above(miku_hwnd, target_hwnd)
+            if force or needs_repair or self._last_mode != "above" or self._last_target != target_hwnd:
                 self._backend.place_above_window(miku_hwnd, target_hwnd)
                 self._last_mode = "above"
                 self._last_target = target_hwnd

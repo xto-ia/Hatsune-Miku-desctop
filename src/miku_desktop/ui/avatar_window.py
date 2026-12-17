@@ -159,8 +159,8 @@ class AvatarWindow(QWidget):
             return
         if self.fsm.target_window_hwnd == hwnd or force_zorder:
             self._last_window_scan = 0.0
-            if force_zorder and self.fsm.state == MikuState.SIT_WINDOW:
-                self._sync_zorder(force=True)
+            if self.fsm.target_window_hwnd is not None and not self.fsm.needs_topmost:
+                self._sync_zorder(force=force_zorder)
 
     def _sync_zorder(self, force: bool = False) -> None:
         try:
@@ -244,6 +244,10 @@ class AvatarWindow(QWidget):
 
         if events.zorder_changed:
             self._sync_zorder(force=True)
+        elif self.fsm.target_window_hwnd is not None and not self.fsm.needs_topmost:
+            # Fast single-GetWindow check: keeps Miku in front of target_hwnd after user clicks/moves it,
+            # while still allowing any other window above target_hwnd to occlude her.
+            self._sync_zorder(force=False)
 
         # Advance animation frame
         anim_name = self.fsm.state.value
