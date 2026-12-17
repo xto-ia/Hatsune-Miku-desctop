@@ -392,14 +392,13 @@ class MikuFSM:
                 return
 
         # If currently waiting in the forbidden center, stay calm instead of wandering further away
+        # Note: DANCE_MIKU and SPECIAL_LEEK are intentionally disabled for autonomous triggers (kept for later use)
         in_allowed = is_x_in_allowed_zone(self.body.x, self.miku_width, work_area, self.zones)
         choices = [
-            (MikuState.IDLE, 0.25),
-            (MikuState.WALK, 0.28 if in_allowed else 0.0),
-            (MikuState.SIT_TASKBAR, 0.18),
-            (MikuState.DANCE_MIKU, 0.12),
-            (MikuState.SPECIAL_LEEK, 0.09),
-            (MikuState.SLEEP, 0.08),
+            (MikuState.IDLE, 0.34),
+            (MikuState.WALK, 0.34 if in_allowed else 0.0),
+            (MikuState.SIT_TASKBAR, 0.22),
+            (MikuState.SLEEP, 0.10),
         ]
         total = sum(w for _, w in choices)
         pick = self._rng.random() * total

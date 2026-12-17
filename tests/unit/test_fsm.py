@@ -143,3 +143,14 @@ def test_sit_hips_ratio_seats_hips_on_window_top(work_area: Rect) -> None:
     too_high_win = WindowSnapshot(hwnd=77, rect=Rect(300, 100, 900, 500), title="Browser")
     fsm.update(0.05, work_area, [too_high_win])
     assert fsm.state == MikuState.FALL
+
+
+def test_autonomous_fsm_does_not_trigger_dance_or_leek(work_area: Rect) -> None:
+    fsm = MikuFSM(x=100, y=work_area.bottom - 160, rng=random.Random(42))
+    seen: set[MikuState] = set()
+    for _ in range(300):
+        fsm.state_timer = 0.01
+        fsm.update(0.05, work_area, [])
+        seen.add(fsm.state)
+    assert MikuState.DANCE_MIKU not in seen
+    assert MikuState.SPECIAL_LEEK not in seen
