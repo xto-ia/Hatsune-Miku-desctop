@@ -3,7 +3,34 @@
 from __future__ import annotations
 
 from miku_desktop.core.geometry import Rect, WindowSnapshot
-from miku_desktop.core.physics import DragVelocityTracker, PhysicsBody
+from miku_desktop.core.physics import DragVelocityTracker, GrabPendulum, PhysicsBody
+
+
+def test_grab_pendulum_swings_and_settles() -> None:
+    pend = GrabPendulum()
+    pend.reset(grab_y_ratio=0.22)  # grabbed near head
+
+    # Sudden rightward drag acceleration swings Miku physically
+    angle1 = pend.step(0.03, pointer_vx=900.0)
+    assert abs(angle1) > 0.5
+
+    # Holding pointer still lets gravity & damping settle angle back toward 0
+    for _ in range(120):
+        angle = pend.step(0.03, pointer_vx=0.0)
+    assert abs(angle) < 1.0
+
+    # Decay returns angle to upright 0
+    pend.angle_rad = 0.5
+    for _ in range(40):
+        pend.decay_to_zero(0.03)
+    assert abs(pend.angle_deg) < 0.2
+
+
+def test_heavier_physics_defaults() -> None:
+    body = PhysicsBody()
+    assert body.cfg.gravity >= 3000.0
+    assert body.cfg.bounce_restitution <= 0.25
+    assert body.cfg.throw_mass_scale < 1.0
 
 
 def test_drag_velocity_tracker_computes_and_clamps() -> None:

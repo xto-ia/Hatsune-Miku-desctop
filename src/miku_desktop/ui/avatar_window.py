@@ -13,7 +13,7 @@ from miku_desktop.audio.sound_manager import SoundManager
 from miku_desktop.config import AppConfig
 from miku_desktop.core.fsm import MikuFSM, MikuState
 from miku_desktop.core.geometry import Point, Rect, WindowSnapshot
-from miku_desktop.core.physics import DragVelocityTracker
+from miku_desktop.core.physics import DragVelocityTracker, GrabPendulum
 from miku_desktop.core.zones import ZoneSettings
 from miku_desktop.win32.types import WindowProvider
 from miku_desktop.win32.zorder import ZOrderManager
@@ -83,12 +83,15 @@ class AvatarWindow(QWidget):
         self._anim_accum = 0.0
         self._current_pixmap = self._sprites.get_frame(self.fsm.state.value, 0)
 
-        # Pointer drag/click tracking
+        # Pointer drag/click & physical pendulum swing state
         self._lmb_pressed = False
         self._is_dragging = False
         self._press_global_pos = QPoint()
         self._drag_offset = QPoint()
-        self._vel_tracker = DragVelocityTracker()
+        self._grab_pivot = QPoint(w // 2, int(h * 0.30))
+        self._vel_tracker = DragVelocityTracker(max_speed=1350.0)
+        self._pendulum = GrabPendulum()
+        self._render_angle_deg: float = 0.0
 
         # Cached desktop windows to avoid scanning every frame
         self._cached_windows: list[WindowSnapshot] = []
@@ -293,9 +296,20 @@ class AvatarWindow(QWidget):
             self.move(nx, ny)
             self._last_painted_pos = (nx, ny)
 
-        # Repaint only when frame actually changed (saves CPU in static/slow states)
+        # Update physical pendulum angle during DRAG, or smoothly decay back to upright afterwards
+        prev_angle = self._render_angle_deg
+        if self._is_dragging and self.fsm.state == MikuState.DRAG:
+            vx, _ = self._vel_tracker.compute_velocity()
+            self._render_angle_deg = self._pendulum.step(dt, vx)
+        elif abs(self._render_angle_deg) > 0.05:
+            self._render_angle_deg = self._pendulum.decay_to_zero(dt, rate=9.0)
+        else:
+            self._render_angle_deg = 0.0
+
+        # Repaint only when frame or physical swing angle actually changed (saves CPU in static states)
         frame_key = (anim_name, frame_idx, flip_x)
-        if frame_key != self._last_painted_key:
+        angle_changed = abs(self._render_angle_deg - prev_angle) >= 0.15
+        if frame_key != self._last_painted_key or angle_changed:
             self._current_pixmap = self._sprites.get_frame(anim_name, frame_idx, flip_x=flip_x)
             self._last_painted_key = frame_key
             self.update()
@@ -307,8 +321,13 @@ class AvatarWindow(QWidget):
             self._lmb_pressed = True
             self._is_dragging = False
             gpos = event.globalPosition().toPoint()
+            lpos = event.position().toPoint()
             self._press_global_pos = gpos
             self._drag_offset = gpos - self.pos()
+            self._grab_pivot = QPoint(
+                max(0, min(self.width(), lpos.x())),
+                max(0, min(self.height(), lpos.y())),
+            )
             self._vel_tracker.clear()
             self._vel_tracker.add_sample(float(self.x()), float(self.y()), time.perf_counter())
             event.accept()
@@ -324,6 +343,9 @@ class AvatarWindow(QWidget):
             delta = gpos - self._press_global_pos
             if abs(delta.x()) + abs(delta.y()) >= self.DRAG_THRESHOLD_PX:
                 self._is_dragging = True
+                grab_y_ratio = self._grab_pivot.y() / max(1.0, float(self.height()))
+                self._pendulum.reset(grab_y_ratio=grab_y_ratio)
+                self._render_angle_deg = 0.0
                 ev = self.fsm.on_drag_start()
                 for snd in ev.sounds:
                     self._audio.play(snd)
@@ -349,6 +371,9 @@ class AvatarWindow(QWidget):
         if self._is_dragging:
             self._is_dragging = False
             vx, vy = self._vel_tracker.compute_velocity()
+            mass_scale = self.fsm.body.cfg.throw_mass_scale
+            vx *= mass_scale
+            vy *= mass_scale
             work_area = self._win_provider.get_work_area()
             windows = self._win_provider.list_visible_windows(exclude_hwnds=self._own_hwnds())
             self._cached_windows = windows
@@ -376,6 +401,14 @@ class AvatarWindow(QWidget):
         if self._current_pixmap is None or self._current_pixmap.isNull():
             return
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        if abs(self._render_angle_deg) >= 0.15:
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            px = float(self._grab_pivot.x())
+            py = float(self._grab_pivot.y())
+            painter.translate(px, py)
+            painter.rotate(self._render_angle_deg)
+            painter.translate(-px, -py)
+        else:
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
         painter.drawPixmap(0, 0, self._current_pixmap)
         painter.end()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+import math
 
 from miku_desktop.core.geometry import (
     Rect,
@@ -14,11 +15,12 @@ from miku_desktop.core.geometry import (
 
 @dataclass
 class PhysicsConfig:
-    gravity: float = 1750.0        # px / s^2
-    air_drag: float = 0.992        # per-frame horizontal damping at 60Hz equivalent
-    bounce_restitution: float = 0.42
-    max_throw_speed: float = 1600.0
-    snap_margin_y: float = 18.0    # vertical tolerance when crossing a window top edge
+    gravity: float = 3200.0        # px / s^2 (heavier, grounded feel)
+    air_drag: float = 0.985        # per-frame horizontal damping at 60Hz equivalent
+    bounce_restitution: float = 0.22  # muted heavy wall thud instead of rubbery bounce
+    max_throw_speed: float = 1350.0
+    throw_mass_scale: float = 0.72    # heavier inertia on release
+    snap_margin_y: float = 18.0       # vertical tolerance when crossing a window top edge
 
 
 @dataclass
@@ -61,6 +63,84 @@ class DragVelocityTracker:
             vx *= scale
             vy *= scale
         return (vx, vy)
+
+
+class GrabPendulum:
+    """Damped 2D physical pendulum simulating Miku hanging & swinging from the exact grab point."""
+
+    def __init__(
+        self,
+        gravity_torque: float = 42.0,
+        damping: float = 5.2,
+        accel_gain: float = 0.0022,
+        max_angle_deg: float = 42.0,
+    ) -> None:
+        self.gravity_torque = gravity_torque
+        self.damping = damping
+        self.accel_gain = accel_gain
+        self.max_angle_rad = math.radians(max_angle_deg)
+
+        self.angle_rad: float = 0.0
+        self.angular_vel: float = 0.0
+        self._last_vx: float = 0.0
+        self._lever_sign: float = 1.0  # +1 grabbed above CoM, smaller/inverted if grabbed low
+
+    @property
+    def angle_deg(self) -> float:
+        return math.degrees(self.angle_rad)
+
+    def reset(self, grab_y_ratio: float = 0.30) -> None:
+        """Reset pendulum when grab starts; lever arm depends on grab height vs center of mass (0.56)."""
+        self.angle_rad = 0.0
+        self.angular_vel = 0.0
+        self._last_vx = 0.0
+        # Grabbing near head (0.2) -> strong downward lever (+1.0); near center (0.56) -> mild; below -> inverted
+        delta = 0.56 - grab_y_ratio
+        if abs(delta) < 0.08:
+            self._lever_sign = 0.35 if delta >= 0 else -0.35
+        else:
+            self._lever_sign = max(-1.0, min(1.2, delta * 2.8))
+
+    def step(self, dt: float, pointer_vx: float) -> float:
+        """Advance pendulum by dt seconds using pointer horizontal velocity; return angle in degrees."""
+        if dt <= 1e-4:
+            return self.angle_deg
+        dt = min(0.05, dt)
+
+        # Horizontal acceleration of the pivot induces inertial torque on the hanging body
+        ax = (pointer_vx - self._last_vx) / dt
+        self._last_vx = pointer_vx
+        ax = max(-9000.0, min(9000.0, ax))
+
+        # Restoring gravity torque + inertial torque - viscous damping
+        # Moving hand right (+ax) swings hanging body left (+angle in Qt clockwise coords -> body bottom goes left!)
+        angular_acc = (
+            -self.gravity_torque * math.sin(self.angle_rad)
+            + (ax * self.accel_gain * self._lever_sign) * math.cos(self.angle_rad)
+            - self.damping * self.angular_vel
+        )
+        self.angular_vel += angular_acc * dt
+        self.angle_rad += self.angular_vel * dt
+
+        if self.angle_rad > self.max_angle_rad:
+            self.angle_rad = self.max_angle_rad
+            self.angular_vel *= -0.25
+        elif self.angle_rad < -self.max_angle_rad:
+            self.angle_rad = -self.max_angle_rad
+            self.angular_vel *= -0.25
+
+        return self.angle_deg
+
+    def decay_to_zero(self, dt: float, rate: float = 10.0) -> float:
+        """Smoothly return angle back to upright 0 deg after releasing drag."""
+        if abs(self.angle_rad) < 1e-3:
+            self.angle_rad = 0.0
+            self.angular_vel = 0.0
+            return 0.0
+        factor = math.exp(-rate * max(0.0, dt))
+        self.angle_rad *= factor
+        self.angular_vel *= factor
+        return self.angle_deg
 
 
 class PhysicsBody:
