@@ -174,6 +174,9 @@ class Win32WindowTracker:
             ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
             if ex_style & WS_EX_TOOLWINDOW:
                 return True
+            # Cheap title-length check BEFORE slower GetClassNameW / DWM IPC calls
+            if user32.GetWindowTextLengthW(hwnd) <= 0:
+                return True
             cls_name = _get_class_name(hwnd)
             if cls_name in SHELL_DESKTOP_CLASSES or cls_name == "Windows.UI.Core.CoreWindow":
                 return True

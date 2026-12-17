@@ -22,9 +22,11 @@ from miku_desktop.win32.zorder import ZOrderManager
 class AvatarWindow(QWidget):
     """Transparent always-on-top / Z-order-aware widget rendering Hatsune Miku."""
 
-    ACTIVE_TICK_MS = 33       # ~30 FPS for smooth anime/MMD motion with low CPU
-    FULLSCREEN_POLL_MS = 350  # lightweight check when hidden in fullscreen
-    WINDOW_SCAN_INTERVAL = 0.15
+    ACTIVE_TICK_MS = 33       # ~30 FPS for calm desktop animations (minimal CPU)
+    MOTION_TICK_MS = 16       # ~60 FPS ONLY while dragging or falling for zero-stutter motion
+    FULLSCREEN_POLL_MS = 450  # lightweight check when enabled
+    WINDOW_SCAN_INTERVAL = 0.25
+    ZORDER_CHECK_INTERVAL = 0.40
     DRAG_THRESHOLD_PX = 6
 
     def __init__(
@@ -88,6 +90,7 @@ class AvatarWindow(QWidget):
         self._is_dragging = False
         self._press_global_pos = QPoint()
         self._drag_offset = QPoint()
+        self._pending_drag_pos: QPoint | None = None
         self._grab_pivot = QPoint(w // 2, int(h * 0.30))
         self._last_drag_global_x: int = 0
         self._vel_tracker = DragVelocityTracker(max_speed=1550.0)
@@ -97,10 +100,16 @@ class AvatarWindow(QWidget):
         # Cached desktop windows to avoid scanning every frame
         self._cached_windows: list[WindowSnapshot] = []
         self._last_window_scan = 0.0
+        self._last_zorder_check = 0.0
         self._last_tick_time = time.perf_counter()
         self._last_painted_pos = (int(round(self.fsm.x)), int(round(self.fsm.y)))
         self._last_painted_key: tuple[str, int, bool] | None = None
+        self._last_painted_angle: float = 0.0
         self._last_shadow_visible: bool = False
+        self._high_fps_mode: bool = False
+
+        # Pre-warm interactive sprites at startup so grabbing/clicking never stalls on PNG decode
+        self._sprites.preload()
 
         # Main render/logic timer (stopped completely when hidden)
         self._tick_timer = QTimer(self)
@@ -160,6 +169,7 @@ class AvatarWindow(QWidget):
             self.fsm.set_size(w, h, work_area)
             self.resize(w, h)
             self.move(int(round(self.fsm.x)), int(round(self.fsm.y)))
+            self._sprites.preload()
             self._last_painted_key = None
 
         if cfg.enabled:
@@ -229,14 +239,58 @@ class AvatarWindow(QWidget):
             self._last_window_scan = now
         return self._cached_windows
 
+    def _set_high_fps(self, enabled: bool) -> None:
+        """Switch to 60 FPS PreciseTimer during drag/fall and back to 30 FPS CoarseTimer when calm."""
+        if enabled == self._high_fps_mode:
+            return
+        self._high_fps_mode = enabled
+        if self._tick_timer.isActive():
+            self._tick_timer.setTimerType(
+                Qt.TimerType.PreciseTimer if enabled else Qt.TimerType.CoarseTimer
+            )
+            self._tick_timer.setInterval(self.MOTION_TICK_MS if enabled else self.ACTIVE_TICK_MS)
+
     def _on_tick(self) -> None:
         if not self._config.enabled or self.fsm.state == MikuState.HIDDEN_FULLSCREEN:
             self._tick_timer.stop()
             return
 
         now = time.perf_counter()
-        dt = min(0.1, max(0.001, now - self._last_tick_time))
+        dt = min(0.08, max(0.001, now - self._last_tick_time))
         self._last_tick_time = now
+
+        # Fast-path while actively dragging: ZERO WinAPI/EnumWindows/Z-order overhead!
+        if self._is_dragging and self.fsm.state == MikuState.DRAG:
+            self._set_high_fps(True)
+            if self._pending_drag_pos is not None:
+                pos = self._pending_drag_pos
+                self._pending_drag_pos = None
+                if (pos.x(), pos.y()) != self._last_painted_pos:
+                    self.move(pos)
+                    self._last_painted_pos = (pos.x(), pos.y())
+
+            self._render_angle_deg = self._pendulum.step(dt)
+
+            meta = self._sprites.get_meta("drag")
+            fps = meta.fps if meta else 12
+            frame_count = meta.frame_count if meta else 1
+            self._anim_accum += dt
+            step = 1.0 / max(1, fps)
+            while self._anim_accum >= step:
+                self._anim_accum -= step
+                self._anim_frame_idx = (self._anim_frame_idx + 1) % frame_count
+
+            frame_key = ("drag", self._anim_frame_idx, False)
+            angle_changed = abs(self._render_angle_deg - self._last_painted_angle) >= 0.15
+            if frame_key != self._last_painted_key or angle_changed:
+                self._current_pixmap = self._sprites.get_frame("drag", self._anim_frame_idx, flip_x=False)
+                self._last_painted_key = frame_key
+                self._last_painted_angle = self._render_angle_deg
+                self._last_shadow_visible = False
+                self.update()
+            return
+
+        self._set_high_fps(self.fsm.state == MikuState.FALL)
 
         work_area = self._win_provider.get_work_area()
         windows = self._get_windows_for_tick(now)
@@ -266,11 +320,11 @@ class AvatarWindow(QWidget):
 
         if events.zorder_changed:
             self._sync_zorder(force=True)
-        else:
-            # Fast Z-order guard:
-            # - On a window: keeps Miku in front of target_hwnd after moving it, while other windows still cover her.
-            # - On taskbar (TOPMOST): keeps Miku in front of Shell_TrayWnd if user clicked the taskbar.
+            self._last_zorder_check = now
+        elif (now - self._last_zorder_check) >= self.ZORDER_CHECK_INTERVAL:
+            # Throttled Z-order guard (~2.5 Hz) to avoid walking HWNDs every frame
             self._sync_zorder(force=False)
+            self._last_zorder_check = now
 
         # Advance animation frame
         anim_name = self.fsm.state.value
@@ -319,11 +373,12 @@ class AvatarWindow(QWidget):
         # Repaint when frame, physical swing angle, or contact shadow visibility changed
         frame_key = (anim_name, frame_idx, flip_x)
         shadow_visible = self.should_draw_ground_shadow()
-        angle_changed = abs(self._render_angle_deg - prev_angle) >= 0.15
+        angle_changed = abs(self._render_angle_deg - self._last_painted_angle) >= 0.15
         shadow_changed = shadow_visible != self._last_shadow_visible
         if frame_key != self._last_painted_key or angle_changed or shadow_changed:
             self._current_pixmap = self._sprites.get_frame(anim_name, frame_idx, flip_x=flip_x)
             self._last_painted_key = frame_key
+            self._last_painted_angle = self._render_angle_deg
             self._last_shadow_visible = shadow_visible
             self.update()
 
@@ -367,6 +422,7 @@ class AvatarWindow(QWidget):
                     self._sync_zorder(force=True)
                 self._anim_frame_idx = 0
                 self._last_painted_key = None
+                self._set_high_fps(True)
 
         if self._is_dragging:
             dx = gpos.x() - self._last_drag_global_x
@@ -375,10 +431,9 @@ class AvatarWindow(QWidget):
                 self._render_angle_deg = self._pendulum.apply_drag_delta(float(dx))
             new_pos = gpos - self._drag_offset
             self.fsm.on_drag_move(float(new_pos.x()), float(new_pos.y()))
-            self.move(new_pos)
-            self._last_painted_pos = (new_pos.x(), new_pos.y())
+            # Coalesce OS move + layered-window repaint to 60 FPS tick to prevent 1000Hz mouse DWM stutter!
+            self._pending_drag_pos = new_pos
             self._vel_tracker.add_sample(float(new_pos.x()), float(new_pos.y()), time.perf_counter())
-            self.update()
         event.accept()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
@@ -389,6 +444,10 @@ class AvatarWindow(QWidget):
         self._lmb_pressed = False
         if self._is_dragging:
             self._is_dragging = False
+            if self._pending_drag_pos is not None:
+                self.move(self._pending_drag_pos)
+                self._last_painted_pos = (self._pending_drag_pos.x(), self._pending_drag_pos.y())
+                self._pending_drag_pos = None
             vx, vy = self._vel_tracker.compute_velocity()
             mass_scale = self.fsm.body.cfg.throw_mass_scale
             vx *= mass_scale

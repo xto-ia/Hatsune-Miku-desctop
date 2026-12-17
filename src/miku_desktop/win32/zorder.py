@@ -37,6 +37,14 @@ SWP_FLAGS = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
 class Win32ZOrderBackend:
     """Pure-ctypes implementation of ZOrderBackend."""
 
+    def __init__(self) -> None:
+        self._cached_taskbar_hwnd: int = 0
+
+    def _get_taskbar_hwnd(self) -> int:
+        if not self._cached_taskbar_hwnd or not user32.IsWindow(wintypes.HWND(self._cached_taskbar_hwnd)):
+            self._cached_taskbar_hwnd = int(user32.FindWindowW("Shell_TrayWnd", None) or 0)
+        return self._cached_taskbar_hwnd
+
     def set_topmost(self, miku_hwnd: int) -> None:
         if not miku_hwnd:
             return
@@ -76,11 +84,10 @@ class Win32ZOrderBackend:
         """Return False if the Windows Taskbar (Shell_TrayWnd) is currently above miku_hwnd in Z-order."""
         if not miku_hwnd:
             return True
-        taskbar_hwnd = user32.FindWindowW("Shell_TrayWnd", None)
+        taskbar_hwnd = self._get_taskbar_hwnd()
         if not taskbar_hwnd:
             return True
         # Walk windows above miku_hwnd (GW_HWNDPREV goes toward top of Z-order).
-        # Windows 11 can have 100+ cloaked system windows, so allow up to 512 steps.
         cur = user32.GetWindow(wintypes.HWND(miku_hwnd), GW_HWNDPREV)
         steps = 0
         while cur and steps < 512:

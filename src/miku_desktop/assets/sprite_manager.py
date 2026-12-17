@@ -169,3 +169,9 @@ class SpriteManager:
         if not frames:
             return None
         return frames[index % len(frames)]
+
+    def preload(self, names: tuple[str, ...] = ("idle", "drag", "fall", "land", "greet", "sit_taskbar")) -> None:
+        """Pre-decode and pre-scale interactive animations so grabbing/clicking never hitches."""
+        for name in names:
+            if name in self._meta:
+                self._ensure_scaled_frames(name, flip_x=False)
