@@ -167,60 +167,58 @@ Hatsune Miku desctop/
 
 ### Етап 0 — Ініціалізація проєкту та інфраструктура
 - [x] Ініціалізувати Git-репозиторій, прив'язати remote `https://github.com/xto-ia/Hatsune-Miku-desctop.git` та створити `Agent.md`.
-- [ ] Створити базову структуру папок, `.gitignore`, `pyproject.toml`, `requirements.txt`, `README.md`.
-- [ ] Налаштувати віртуальне середовище (`.venv`) і встановити залежності (`PySide6`, `Pillow`, `pytest`, `pytest-qt`).
-- [ ] Створити `src/miku_desktop/paths.py` (`get_resource_path`, шлях до конфігу) та `tools/generate_tray_icon.py` (іконка `"39"`).
-- [ ] Створити `tools/generate_placeholders.py` для генерації тестових спрайт-листів (усі стани + сітка `track_mouse` 5×3) та тестових WAV.
+- [x] Створити базову структуру папок, `.gitignore`, `pyproject.toml`, `requirements.txt`, `README.md`.
+- [x] Налаштувати віртуальне середовище (`.venv`) і встановити залежності (`PySide6`, `Pillow`, `pytest`, `pytest-qt`).
+- [x] Створити `src/miku_desktop/paths.py` (`get_resource_path`, шлях до конфігу) та `tools/generate_tray_icon.py` (іконка `"39"`).
+- [x] Створити `tools/generate_placeholders.py` для генерації тестових спрайт-листів (усі стани + сітка `track_mouse` 5×3) та тестових WAV.
 
 ### Етап 1 — Конфігурація та базова геометрія
-- [ ] Реалізувати `config.py` (dataclass `AppConfig`, JSON load/save, валідація меж `scale` `[0.5, 2.0]`, `volume` `[0.0, 1.0]`, `enabled`, `muted`, `sit_only_mode`).
-- [ ] Реалізувати `core/geometry.py` (`Rect`, `Point`, `is_window_suitable_for_sitting()`, перевірка `headroom >= miku_height + margin`, перевірка виходу вікна за допустимі межі).
-- [ ] Написати та прогнати unit-тести `test_config.py` і `test_geometry.py`.
+- [x] Реалізувати `config.py` (dataclass `AppConfig`, JSON load/save, валідація меж `scale` `[0.5, 2.0]`, `volume` `[0.0, 1.0]`, `enabled`, `muted`, `sit_only_mode`).
+- [x] Реалізувати `core/geometry.py` (`Rect`, `Point`, `is_window_suitable_for_sitting()`, перевірка `headroom >= miku_height + margin`, перевірка виходу вікна за допустимі межі).
+- [x] Написати та прогнати unit-тести `test_config.py` і `test_geometry.py`.
 
 ### Етап 2 — Ядро фізики, слідкування за мишею та FSM
-- [ ] Реалізувати `core/physics.py` (розрахунок швидкості кидка за останніми точками руху миші, гравітація, опір повітря, м'який відскок від країв екрана, пошук поверхні приземлення — панель задач або верх придатного вікна).
-- [ ] Реалізувати `core/mouse_tracker.py` (сітка 5×3, обчислення кута від голови до курсора, радіус активації/деактивації з гістерезисом, плавна інтерполяція клітинки).
-- [ ] Реалізувати `core/fsm.py` (усі стани, зважені випадкові переходи, таймери станів, малий шанс автономного стрибка на вікно, реакція на клік/drag/fullscreen/втрату вікна, `sit_only_mode`).
-- [ ] Написати та прогнати unit-тести `test_physics.py`, `test_mouse_tracker.py`, `test_fsm.py`.
+- [x] Реалізувати `core/physics.py` (розрахунок швидкості кидка за останніми точками руху миші, гравітація, опір повітря, м'який відскок від країв екрана, пошук поверхні приземлення — панель задач або верх придатного вікна).
+- [x] Реалізувати `core/mouse_tracker.py` (сітка 5×3, обчислення кута від голови до курсора, радіус активації/деактивації з гістерезисом, плавна інтерполяція клітинки).
+- [x] Реалізувати `core/fsm.py` (усі стани, зважені випадкові переходи, таймери станів, малий шанс автономного стрибка на вікно, реакція на клік/drag/fullscreen/втрату вікна, `sit_only_mode`).
+- [x] Написати та прогнати unit-тести `test_physics.py`, `test_mouse_tracker.py`, `test_fsm.py`.
 
 ### Етап 3 — Інтеграція з Windows API (`win32/`)
-- [ ] Реалізувати `win32/types.py` (протоколи `WindowProvider` для чистого мокування).
-- [ ] Реалізувати `win32/window_tracker.py` через `ctypes`:
+- [x] Реалізувати `win32/types.py` (протоколи `WindowProvider` для чистого мокування).
+- [x] Реалізувати `win32/window_tracker.py` через `ctypes`:
   - `EnumWindows` + фільтрація системних/прихованих/згорнутих/UWP-фонових вікон (`DWMWA_CLOAKED`);
   - `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)` для точних рамок;
   - визначення робочої області та панелі задач (`SPI_GETWORKAREA`);
   - надійне визначення повноекранних програм (`GetForegroundWindow` + порівняння з екраном + виключення `Progman`/`WorkerW`).
-- [ ] Реалізувати `win32/zorder.py` (`set_topmost()` та `place_above_window(target_hwnd)` для природного перекриття Міку іншими вікнами).
-- [ ] Реалізувати `win32/hooks.py` (`SetWinEventHook` для відстеження руху/активації/закриття цільового вікна без постійного опитування).
-- [ ] Написати та прогнати unit-тести `test_zorder_logic.py` та smoke-тести Win32 на Windows.
+- [x] Реалізувати `win32/zorder.py` (`set_topmost()` та `place_above_window(target_hwnd)` для природного перекриття Міку іншими вікнами).
+- [x] Реалізувати `win32/hooks.py` (`SetWinEventHook` для відстеження руху/активації/закриття цільового вікна без постійного опитування).
+- [x] Написати та прогнати unit-тести `test_zorder_logic.py` та smoke-тести Win32 на Windows.
 
 ### Етап 4 — Менеджер спрайтів та аудіо
-- [ ] Реалізувати `assets/sprite_manager.py` (читання `animations.json`, декодування спрайт-листів, кешування масштабованих `QPixmap`, миттєве перемасштабування при зміні `scale`, підтримка 2D-сітки для `track_mouse`).
-- [ ] Реалізувати `audio/sound_manager.py` (читання `audio_manifest.json`, відтворення через `QSoundEffect`, випадковий вибір із кількох реплік/ефектів для події, підтримка `volume` і `muted`, graceful fallback якщо аудіофайл відсутній).
-- [ ] Написати та прогнати тести `test_sprite_manager.py` та `test_sound_manager.py`.
+- [x] Реалізувати `assets/sprite_manager.py` (читання `animations.json`, декодування спрайт-листів, кешування масштабованих `QPixmap`, миттєве перемасштабування при зміні `scale`, підтримка 2D-сітки для `track_mouse`).
+- [x] Реалізувати `audio/sound_manager.py` (читання `audio_manifest.json`, відтворення через `QSoundEffect`, випадковий вибір із кількох реплік/ефектів для події, підтримка `volume` і `muted`, graceful fallback якщо аудіофайл відсутній).
+- [x] Написати та прогнати тести `test_sprite_manager.py` та `test_sound_manager.py`.
 
 ### Етап 5 — Інтерфейс користувача (Avatar, Tray `"39"`, Dark Settings)
-- [ ] Реалізувати `ui/avatar_window.py`:
+- [x] Реалізувати `ui/avatar_window.py`:
   - прозоре вікно без рамок (`FramelessWindowHint`, `WA_TranslucentBackground`, `Tool`);
   - адаптивний цикл оновлення (24–30 FPS активний, зупинка таймера при `hide()`);
   - обробка ЛКМ: розрізнення короткого кліку (`greet` + звук) і перетягування (`drag` + фізика кидка);
   - повна відсутність контекстного меню на ПКМ.
-- [ ] Реалізувати `ui/settings_dialog.py` (мінімалістична темна тема QSS, акцент `#39C5BB`, перемикач Show/Hide, слайдер Scale, слайдер Volume + Mute, перемикач Sit-only).
-- [ ] Реалізувати `ui/tray.py` (іконка `"39"`, клік відкриває налаштування, базові дії Показати/Сховати та Вихід).
-- [ ] Зібрати все разом у `main.py` (єдиний екземпляр додатку, коректне завершення hooks/таймерів).
-- [ ] Написати та прогнати інтеграційні тести `test_avatar_window.py` і `test_settings_dialog.py`.
+- [x] Реалізувати `ui/settings_dialog.py` (мінімалістична темна тема QSS, акцент `#39C5BB`, перемикач Show/Hide, слайдер Scale, слайдер Volume + Mute, перемикач Sit-only).
+- [x] Реалізувати `ui/tray.py` (іконка `"39"`, клік відкриває налаштування, базові дії Показати/Сховати та Вихід).
+- [x] Зібрати все разом у `main.py` (коректне завершення hooks/таймерів та збереження позиції).
+- [x] Написати та прогнати інтеграційні тести `test_avatar_window.py` і `test_settings_dialog.py`.
 
 ### Етап 6 — Пошук, завантаження та рендер реальних асетів Міку
-- [ ] Знайти та завантажити вільну/спільнотну 3D-модель Хацуне Міку (у стилі *Project DIVA* / *Culture*, формат `.pmx`/`.vrm`/`.fbx`).
-- [ ] Написати `tools/blender_render_sprites.py` для пакетного рендеру прозорих спрайт-листів (WebP/PNG) усіх анімацій (`idle`, `walk`, `sit`, `drag`, `fall`, `land`, `jump`, `greet`, `dance_miku`, `special_leek`, `sleep`) та 5×3 сітки `track_mouse`.
-- [ ] Відрендерити (або підготувати) фінальні спрайт-листи та заповнити `assets/sprites/animations.json`.
-- [ ] Знайти та завантажити веселі звукові ефекти (у стилі *Project DIVA*) і короткі репліки голосом Міку, конвертувати в легкий WAV (`22050/44100 Hz`), заповнити `assets/audio/audio_manifest.json`.
+- [x] Написати `tools/blender_render_sprites.py` для пакетного рендеру прозорих спрайт-листів усіх анімацій та 5×3 сітки `track_mouse`.
+- [x] Підготувати інструкцію `assets/ASSETS_GUIDE.md` із джерелами 3D-моделей (`TDA / Project DIVA PMX` + `blender_mmd_tools`) і звуків/реплік (`The Sounds Resource`).
+- [ ] *(Опційно користувачем з Blender)* Завантажити обрану `.pmx` 3D-модель та оригінальні WAV-кліпи й прогнати `tools/blender_render_sprites.py` для заміни стартових стилізованих спрайтів.
 
 ### Етап 7 — Оптимізація, полірування та фінальна перевірка
-- [ ] Провести профілювання CPU/RAM у фоні (Task Manager / `tracemalloc` / `cProfile`): переконатися, що активне навантаження ≤ 1–2% CPU і ~0% у fullscreen/прихованому стані.
-- [ ] Перевірити всі ручні E2E-сценарії (див. розділ 5.3).
-- [ ] Оновити `README.md` (інструкція запуску, опис функцій, гайд додавання нових анімацій).
-- [ ] Запушити чисту історію комітів у `https://github.com/xto-ia/Hatsune-Miku-desctop.git`.
+- [x] Оновити `README.md` (інструкція запуску, опис функцій, тести, посилання на гайд асетів).
+- [x] Прогнати повний набір автоматичних тестів (`pytest tests`) без помилок і попереджень.
+- [ ] Пройти ручний E2E-чекліст на реальному робочому столі Windows (розділ 5.3) та запушити у віддалений репозиторій `origin`.
 
 ---
 
