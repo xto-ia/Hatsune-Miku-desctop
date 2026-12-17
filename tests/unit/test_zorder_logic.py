@@ -1,0 +1,56 @@
+"""Unit tests for Z-order manager logic and Win32 tracker smoke checks."""
+
+from __future__ import annotations
+
+import sys
+
+from miku_desktop.win32.zorder import ZOrderManager
+
+
+class FakeZOrderBackend:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int, int | None]] = []
+
+    def set_topmost(self, miku_hwnd: int) -> None:
+        self.calls.append(("topmost", miku_hwnd, None))
+
+    def place_above_window(self, miku_hwnd: int, target_hwnd: int) -> None:
+        self.calls.append(("above", miku_hwnd, target_hwnd))
+
+
+def test_zorder_manager_deduplicates_and_switches_modes() -> None:
+    backend = FakeZOrderBackend()
+    mgr = ZOrderManager(backend=backend)
+
+    # First sync -> topmost
+    mgr.sync(miku_hwnd=100, needs_topmost=True, target_hwnd=None)
+    # Repeated identical sync -> skipped (no redundant Win32 call)
+    mgr.sync(miku_hwnd=100, needs_topmost=True, target_hwnd=None)
+    assert backend.calls == [("topmost", 100, None)]
+
+    # Sitting on window 55 -> place_above_window
+    mgr.sync(miku_hwnd=100, needs_topmost=False, target_hwnd=55)
+    mgr.sync(miku_hwnd=100, needs_topmost=False, target_hwnd=55)
+    assert backend.calls == [("topmost", 100, None), ("above", 100, 55)]
+
+    # Force re-sync (e.g. foreground window changed)
+    mgr.sync(miku_hwnd=100, needs_topmost=False, target_hwnd=55, force=True)
+    assert len(backend.calls) == 3
+
+    # Back to topmost
+    mgr.sync(miku_hwnd=100, needs_topmost=True, target_hwnd=None)
+    assert backend.calls[-1] == ("topmost", 100, None)
+
+
+def test_win32_window_tracker_smoke() -> None:
+    if sys.platform != "win32":
+        return
+    from miku_desktop.win32.window_tracker import Win32WindowTracker
+
+    tracker = Win32WindowTracker()
+    screen = tracker.get_screen_rect()
+    work = tracker.get_work_area()
+    assert screen.width > 0 and screen.height > 0
+    assert work.width > 0 and work.height > 0
+    windows = tracker.list_visible_windows()
+    assert isinstance(windows, list)

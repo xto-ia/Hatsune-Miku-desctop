@@ -1,0 +1,96 @@
+"""Z-order management so Miku stays topmost freely, or naturally occluded when sitting on a window."""
+
+from __future__ import annotations
+
+import ctypes
+from ctypes import wintypes
+
+from miku_desktop.win32.types import ZOrderBackend
+
+user32 = ctypes.windll.user32
+
+HWND_TOP = 0
+HWND_TOPMOST = -1
+HWND_NOTOPMOST = -2
+GW_HWNDPREV = 3
+
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOACTIVATE = 0x0010
+SWP_FLAGS = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+
+
+class Win32ZOrderBackend:
+    """Pure-ctypes implementation of ZOrderBackend."""
+
+    def set_topmost(self, miku_hwnd: int) -> None:
+        if not miku_hwnd:
+            return
+        user32.SetWindowPos(
+            wintypes.HWND(miku_hwnd),
+            wintypes.HWND(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_FLAGS,
+        )
+
+    def place_above_window(self, miku_hwnd: int, target_hwnd: int) -> None:
+        """Place Miku directly above target_hwnd in Z-order so windows above target naturally cover her."""
+        if not miku_hwnd or not target_hwnd:
+            return
+        # Ensure Miku is no longer TOPMOST
+        user32.SetWindowPos(
+            wintypes.HWND(miku_hwnd),
+            wintypes.HWND(HWND_NOTOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_FLAGS,
+        )
+        # Find the window immediately above target_hwnd in Z-order
+        prev_hwnd = int(user32.GetWindow(wintypes.HWND(target_hwnd), GW_HWNDPREV))
+        if prev_hwnd == miku_hwnd:
+            # Already right above target_hwnd!
+            return
+        insert_after = prev_hwnd if prev_hwnd else HWND_TOP
+        user32.SetWindowPos(
+            wintypes.HWND(miku_hwnd),
+            wintypes.HWND(insert_after),
+            0,
+            0,
+            0,
+            0,
+            SWP_FLAGS,
+        )
+
+
+class ZOrderManager:
+    """Tracks desired Z-order state to avoid redundant Win32 SetWindowPos calls."""
+
+    def __init__(self, backend: ZOrderBackend | None = None) -> None:
+        self._backend: ZOrderBackend = backend or Win32ZOrderBackend()
+        self._last_mode: str | None = None
+        self._last_target: int | None = None
+
+    def sync(
+        self,
+        miku_hwnd: int,
+        needs_topmost: bool,
+        target_hwnd: int | None,
+        force: bool = False,
+    ) -> None:
+        if not miku_hwnd:
+            return
+        if needs_topmost or target_hwnd is None:
+            if force or self._last_mode != "topmost":
+                self._backend.set_topmost(miku_hwnd)
+                self._last_mode = "topmost"
+                self._last_target = None
+        else:
+            if force or self._last_mode != "above" or self._last_target != target_hwnd:
+                self._backend.place_above_window(miku_hwnd, target_hwnd)
+                self._last_mode = "above"
+                self._last_target = target_hwnd
