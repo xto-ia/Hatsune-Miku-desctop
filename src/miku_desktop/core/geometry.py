@@ -69,6 +69,7 @@ def is_window_suitable_for_sitting(
     work_area: Rect,
     top_margin: int = 8,
     min_width_ratio: float = 0.8,
+    sit_hips_ratio: float = 1.0,
 ) -> bool:
     """Determine if Miku can safely sit on the top edge of the given window."""
     if not window.is_visible or window.is_minimized or window.is_maximized or window.is_fullscreen:
@@ -78,8 +79,9 @@ def is_window_suitable_for_sitting(
     if rect.width < int(miku_width * min_width_ratio) or rect.height <= 0:
         return False
 
-    # Must have enough headroom from window top to top of screen/work_area
-    if not has_sufficient_headroom(rect, miku_height, screen_top=work_area.top, top_margin=top_margin):
+    # Must have enough headroom above the window for Miku's seated upper body
+    required_sit_height = int(round(miku_height * max(0.3, min(1.0, sit_hips_ratio))))
+    if not has_sufficient_headroom(rect, required_sit_height, screen_top=work_area.top, top_margin=top_margin):
         return False
 
     # Window top edge must lie inside visible vertical area (not below taskbar)
@@ -93,6 +95,21 @@ def is_window_suitable_for_sitting(
         return False
 
     return True
+
+
+def can_stand_on_window(
+    window: WindowSnapshot,
+    miku_height: int,
+    work_area: Rect,
+    top_margin: int = 8,
+) -> bool:
+    """Check whether there is enough headroom above the window for Miku's full standing height."""
+    return has_sufficient_headroom(
+        window.rect,
+        miku_height,
+        screen_top=work_area.top,
+        top_margin=top_margin,
+    )
 
 
 def clamp_x_on_window(

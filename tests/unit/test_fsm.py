@@ -122,3 +122,14 @@ def test_sit_hips_ratio_seats_hips_on_window_top(work_area: Rect) -> None:
     fsm.update(0.05, work_area, [win])
     assert fsm.state == MikuState.GREET
     assert abs(fsm.y - (400.0 - 200.0)) < 1e-3
+
+    # Raise window to top=160: NOT enough room to stand (200+8=208), but ENOUGH room to sit (134+8=142)
+    higher_win = WindowSnapshot(hwnd=77, rect=Rect(300, 160, 900, 600), title="Browser")
+    fsm.update(0.05, work_area, [higher_win], cursor_pos=Point(560, 120))
+    assert fsm.state == MikuState.SIT_WINDOW
+    assert abs(fsm.y - (160.0 - 200.0 * 0.67)) < 1e-3
+
+    # Raise window to top=100: NOT even enough room to sit -> jumps off!
+    too_high_win = WindowSnapshot(hwnd=77, rect=Rect(300, 100, 900, 500), title="Browser")
+    fsm.update(0.05, work_area, [too_high_win])
+    assert fsm.state == MikuState.FALL

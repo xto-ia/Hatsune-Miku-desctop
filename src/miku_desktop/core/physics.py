@@ -96,6 +96,7 @@ class PhysicsBody:
         work_area: Rect,
         windows: list[WindowSnapshot] | None = None,
         ignore_hwnd: int | None = None,
+        sit_hips_ratio: float = 1.0,
     ) -> StepResult:
         """Advance physics by dt seconds; detect bounces and landings."""
         if dt <= 0:
@@ -139,7 +140,9 @@ class PhysicsBody:
             for win in windows:
                 if ignore_hwnd is not None and win.hwnd == ignore_hwnd:
                     continue
-                if not is_window_suitable_for_sitting(win, miku_width, miku_height, work_area):
+                if not is_window_suitable_for_sitting(
+                    win, miku_width, miku_height, work_area, sit_hips_ratio=sit_hips_ratio
+                ):
                     continue
                 win_top = float(win.rect.top)
                 if (

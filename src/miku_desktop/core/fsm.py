@@ -11,6 +11,7 @@ from miku_desktop.core.geometry import (
     Point,
     Rect,
     WindowSnapshot,
+    can_stand_on_window,
     clamp_x_on_window,
     is_miku_within_window_bounds,
     is_window_suitable_for_sitting,
@@ -83,6 +84,7 @@ class MikuFSM:
         self.target_window_hwnd: int | None = None
         self._window_offset_x: float = 0.0
         self._ignore_hwnd_until_land: int | None = None
+        self._can_stand_on_target_window: bool = True
 
         # Jump arc interpolation state
         self._jump_start: tuple[float, float] = (x, y)
@@ -179,6 +181,10 @@ class MikuFSM:
         events = TickEvents()
         if self.state in (MikuState.DRAG, MikuState.FALL, MikuState.HIDDEN_FULLSCREEN):
             return events
+        if self.target_window_hwnd is not None and not self._can_stand_on_target_window:
+            # Not enough headroom to stand on this window -> stay seated and still say hi!
+            events.sounds.append("greet")
+            return events
         changed, zch = self._enter_state(MikuState.GREET, duration=0.95)
         events.state_changed = changed
         events.zorder_changed = zch
@@ -256,7 +262,9 @@ class MikuFSM:
         hips_y = self.body.y + self.sit_anchor_height
         center_x = self.body.x + self.miku_width / 2.0
         for win in windows:
-            if not is_window_suitable_for_sitting(win, self.miku_width, self.miku_height, work_area):
+            if not is_window_suitable_for_sitting(
+                win, self.miku_width, self.miku_height, work_area, sit_hips_ratio=self.sit_hips_ratio
+            ):
                 continue
             if win.rect.left <= center_x <= win.rect.right and (
                 abs(hips_y - win.rect.top) <= 46 or abs(feet_y - win.rect.top) <= 46
@@ -266,6 +274,7 @@ class MikuFSM:
 
     def _attach_to_window(self, win: WindowSnapshot, work_area: Rect) -> None:
         self.target_window_hwnd = win.hwnd
+        self._can_stand_on_target_window = can_stand_on_window(win, self.miku_height, work_area)
         clamped_x = clamp_x_on_window(self.body.x, self.miku_width, win.rect, work_area)
         self.body.set_position(clamped_x, float(win.rect.top - self.sit_anchor_height))
         self._window_offset_x = clamped_x - win.rect.left
@@ -275,7 +284,9 @@ class MikuFSM:
         candidates: list[WindowSnapshot] = []
         miku_cx = self.body.x + self.miku_width / 2.0
         for win in windows:
-            if not is_window_suitable_for_sitting(win, self.miku_width, self.miku_height, work_area):
+            if not is_window_suitable_for_sitting(
+                win, self.miku_width, self.miku_height, work_area, sit_hips_ratio=self.sit_hips_ratio
+            ):
                 continue
             if abs(win.rect.center_x - miku_cx) <= 520:
                 candidates.append(win)
@@ -388,7 +399,7 @@ class MikuFSM:
         ):
             win = next((w for w in windows if w.hwnd == self.target_window_hwnd), None)
             if win is None or not is_window_suitable_for_sitting(
-                win, self.miku_width, self.miku_height, work_area
+                win, self.miku_width, self.miku_height, work_area, sit_hips_ratio=self.sit_hips_ratio
             ):
                 self._trigger_jump_off(events)
                 return events
@@ -397,6 +408,13 @@ class MikuFSM:
             if not is_miku_within_window_bounds(new_x, self.miku_width, win.rect, work_area):
                 self._trigger_jump_off(events)
                 return events
+
+            self._can_stand_on_target_window = can_stand_on_window(win, self.miku_height, work_area)
+            # If window moved up so there's room to sit but NOT to stand -> sit down instead of clipping!
+            if not self._can_stand_on_target_window and self.state in (MikuState.TRACK_MOUSE, MikuState.GREET):
+                changed, zch = self._enter_state(MikuState.SIT_WINDOW)
+                events.state_changed |= changed
+                events.zorder_changed |= zch
 
             self.body.set_position(new_x, float(win.rect.top - self._current_anchor_height()))
 
@@ -409,6 +427,7 @@ class MikuFSM:
                 work_area,
                 windows=windows,
                 ignore_hwnd=self._ignore_hwnd_until_land,
+                sit_hips_ratio=self.sit_hips_ratio,
             )
             if res.landed:
                 self._ignore_hwnd_until_land = None
@@ -435,7 +454,7 @@ class MikuFSM:
             if t >= 1.0:
                 win = next((w for w in windows if w.hwnd == self._jump_target_hwnd), None)
                 if win is not None and is_window_suitable_for_sitting(
-                    win, self.miku_width, self.miku_height, work_area
+                    win, self.miku_width, self.miku_height, work_area, sit_hips_ratio=self.sit_hips_ratio
                 ):
                     self._attach_to_window(win, work_area)
                     changed, zch = self._enter_state(MikuState.SIT_WINDOW)
@@ -449,7 +468,10 @@ class MikuFSM:
             return events
 
         # 4. Mouse proximity tracking (Option A look-grid)
-        if cursor_pos is not None and self.state in (
+        can_enter_track = (
+            self.target_window_hwnd is None or self._can_stand_on_target_window
+        )
+        if cursor_pos is not None and can_enter_track and self.state in (
             MikuState.IDLE,
             MikuState.SIT_TASKBAR,
             MikuState.SIT_WINDOW,
