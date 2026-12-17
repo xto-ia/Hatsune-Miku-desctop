@@ -26,8 +26,9 @@ python -m venv .venv
 pip install -r requirements.txt
 
 # 3. Запустити Міку
-$env:PYTHONPATH="src"
-python -m miku_desktop.main
+# Подвійним кліком по "Start Miku.bat" (без вікна консолі) або по "main.py",
+# або з командного рядка (CMD / PowerShell):
+python main.py
 ```
 
 ## Запуск тестів
