@@ -26,3 +26,23 @@ def test_settings_dialog_emits_updated_config(qtbot) -> None:
 
     dlg.enabled_checkbox.setChecked(False)
     assert received[-1].enabled is False
+
+    # Zone controls: percentage spinbox, overlap -> auto-fullscreen, and edit mode toggle
+    dlg.zone_left_spin.setValue(35)
+    assert received[-1].zone_left_pct == 35
+    assert received[-1].zone_full_screen is False
+
+    dlg.zone_right_spin.setValue(70)  # 35 + 70 >= 100 -> auto-enables full-screen!
+    assert received[-1].zone_full_screen is True
+    assert dlg.zone_fullscreen_checkbox.isChecked() is True
+
+    # Unchecking full-screen restores valid non-overlapping defaults
+    dlg.zone_fullscreen_checkbox.setChecked(False)
+    assert received[-1].zone_full_screen is False
+    assert received[-1].zone_left_pct == 25
+    assert received[-1].zone_right_pct == 25
+
+    edit_events: list[bool] = []
+    dlg.zone_edit_toggled.connect(edit_events.append)
+    dlg.zone_edit_button.setChecked(True)
+    assert edit_events == [True]

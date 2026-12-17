@@ -18,6 +18,12 @@ from miku_desktop.core.geometry import (
 )
 from miku_desktop.core.mouse_tracker import MouseLookTracker
 from miku_desktop.core.physics import PhysicsBody
+from miku_desktop.core.zones import (
+    ZoneSettings,
+    get_walk_bounds_for_x,
+    is_x_in_allowed_zone,
+    nearest_zone_target_x,
+)
 
 
 class MikuState(str, Enum):
@@ -63,6 +69,7 @@ class MikuFSM:
         sit_only_mode: bool = False,
         window_jump_chance: float = 0.14,
         sit_hips_ratio: float = 1.0,
+        zones: ZoneSettings | None = None,
         rng: random.Random | None = None,
     ) -> None:
         self.body = PhysicsBody(x=x, y=y)
@@ -71,7 +78,13 @@ class MikuFSM:
         self.sit_only_mode = sit_only_mode
         self.window_jump_chance = window_jump_chance
         self.sit_hips_ratio = max(0.3, min(1.0, float(sit_hips_ratio)))
+        self.zones: ZoneSettings = zones or ZoneSettings(full_screen=True)
         self._rng = rng or random.Random()
+
+        # Screen-zone return tracking (when dropped or fallen into center)
+        self._center_return_timer: float | None = None
+        self._returning_to_zone: bool = False
+        self._return_target_x: float = x
 
         self.state: MikuState = MikuState.IDLE
         self._pre_fullscreen_state: MikuState = MikuState.IDLE
@@ -139,6 +152,12 @@ class MikuFSM:
         self.miku_height = height
         self.body.y = min(old_bottom - height, float(work_area.bottom - height))
         self.body.x = max(float(work_area.left), min(float(work_area.right - width), self.body.x))
+
+    def set_zones(self, zones: ZoneSettings) -> None:
+        self.zones = zones
+        if zones.full_screen:
+            self._center_return_timer = None
+            self._returning_to_zone = False
 
     def set_sit_only_mode(self, enabled: bool) -> None:
         self.sit_only_mode = bool(enabled)
@@ -214,6 +233,8 @@ class MikuFSM:
         events = TickEvents()
         self.target_window_hwnd = None
         self._ignore_hwnd_until_land = None
+        self._center_return_timer = None
+        self._returning_to_zone = False
         self.body.set_velocity(0.0, 0.0)
         changed, zch = self._enter_state(MikuState.DRAG)
         events.state_changed = changed
@@ -292,6 +313,8 @@ class MikuFSM:
 
     def _attach_to_window(self, win: WindowSnapshot, work_area: Rect) -> None:
         self.target_window_hwnd = win.hwnd
+        self._center_return_timer = None
+        self._returning_to_zone = False
         self._can_stand_on_target_window = can_stand_on_window(win, self.miku_height, work_area)
         clamped_x = clamp_x_on_window(self.body.x, self.miku_width, win.rect, work_area)
         self.body.set_position(clamped_x, float(win.rect.top - self.sit_anchor_height))
@@ -304,6 +327,11 @@ class MikuFSM:
         for win in windows:
             if not is_window_suitable_for_sitting(
                 win, self.miku_width, self.miku_height, work_area, sit_hips_ratio=self.sit_hips_ratio
+            ):
+                continue
+            # Do not autonomously jump onto windows located in the forbidden center zone
+            if not is_x_in_allowed_zone(
+                win.rect.center_x - self.miku_width / 2.0, self.miku_width, work_area, self.zones
             ):
                 continue
             if abs(win.rect.center_x - miku_cx) <= 520:
@@ -349,7 +377,11 @@ class MikuFSM:
             return
 
         # Small chance to jump onto a nearby suitable window from the taskbar
-        if windows and self._rng.random() < self.window_jump_chance:
+        if (
+            windows
+            and is_x_in_allowed_zone(self.body.x, self.miku_width, work_area, self.zones)
+            and self._rng.random() < self.window_jump_chance
+        ):
             candidate = self._find_jump_candidate(work_area, windows)
             if candidate is not None:
                 self._start_jump_to_window(candidate, work_area)
@@ -359,9 +391,11 @@ class MikuFSM:
                 events.sounds.append("jump")
                 return
 
+        # If currently waiting in the forbidden center, stay calm instead of wandering further away
+        in_allowed = is_x_in_allowed_zone(self.body.x, self.miku_width, work_area, self.zones)
         choices = [
             (MikuState.IDLE, 0.25),
-            (MikuState.WALK, 0.28),
+            (MikuState.WALK, 0.28 if in_allowed else 0.0),
             (MikuState.SIT_TASKBAR, 0.18),
             (MikuState.DANCE_MIKU, 0.12),
             (MikuState.SPECIAL_LEEK, 0.09),
@@ -528,7 +562,7 @@ class MikuFSM:
             if self.state in (MikuState.TRACK_MOUSE, MikuState.TRACK_MOUSE_SIT):
                 return events
 
-        # 5. Grounding alignment on taskbar (hips on taskbar when sitting/sleeping, boots on taskbar when standing)
+        # 5. Grounding alignment & screen-zone return logic on taskbar
         if self.target_window_hwnd is None:
             if self.state in (MikuState.SIT_TASKBAR, MikuState.SLEEP, MikuState.TRACK_MOUSE_SIT):
                 # Seat hips right on the top edge of the taskbar so legs dangle naturally
@@ -543,15 +577,62 @@ class MikuFSM:
             ):
                 self.body.y = float(work_area.bottom - self.miku_height)
 
-        # 5b. Walking along taskbar
+            # Check whether Miku is outside allowed zones on the taskbar (moved or fallen to center)
+            if not self._returning_to_zone:
+                if is_x_in_allowed_zone(self.body.x, self.miku_width, work_area, self.zones):
+                    self._center_return_timer = None
+                else:
+                    if self._center_return_timer is None:
+                        self._center_return_timer = self._rng.uniform(5.0, 15.0)
+                    else:
+                        self._center_return_timer -= dt
+                        if self._center_return_timer <= 0.0:
+                            self._center_return_timer = None
+                            self._return_target_x = nearest_zone_target_x(
+                                self.body.x, self.miku_width, work_area, self.zones
+                            )
+                            self._returning_to_zone = True
+                            self.walk_dir = 1 if self._return_target_x >= self.body.x else -1
+                            self.facing_right = self.walk_dir > 0
+                            changed, zch = self._enter_state(MikuState.WALK, duration=30.0)
+                            events.state_changed |= changed
+                            events.zorder_changed |= zch
+
+        # 5b. Walking along taskbar (either returning to nearest zone, or patrolling inside allowed zone)
         if self.state == MikuState.WALK:
+            if self._returning_to_zone:
+                step = self.WALK_SPEED * dt
+                diff = self._return_target_x - self.body.x
+                if abs(diff) <= step:
+                    self.body.set_position(self._return_target_x, float(work_area.bottom - self.miku_height))
+                    self._returning_to_zone = False
+                    self._center_return_timer = None
+                    target = MikuState.SIT_TASKBAR if self.sit_only_mode else MikuState.IDLE
+                    changed, zch = self._enter_state(target)
+                    events.state_changed |= changed
+                    events.zorder_changed |= zch
+                    return events
+                self.walk_dir = 1 if diff > 0 else -1
+                self.facing_right = self.walk_dir > 0
+                next_x = self.body.x + self.walk_dir * step
+                self.body.set_position(next_x, float(work_area.bottom - self.miku_height))
+                return events
+
+            min_x, max_x = get_walk_bounds_for_x(self.body.x, self.miku_width, work_area, self.zones)
+            if max_x <= min_x + 2.0:
+                self.body.set_position(min_x, float(work_area.bottom - self.miku_height))
+                changed, zch = self._enter_state(MikuState.IDLE)
+                events.state_changed |= changed
+                events.zorder_changed |= zch
+                return events
+
             next_x = self.body.x + self.walk_dir * self.WALK_SPEED * dt
-            if next_x <= work_area.left:
-                next_x = float(work_area.left)
+            if next_x <= min_x:
+                next_x = min_x
                 self.walk_dir = 1
                 self.facing_right = True
-            elif next_x >= work_area.right - self.miku_width:
-                next_x = float(work_area.right - self.miku_width)
+            elif next_x >= max_x:
+                next_x = max_x
                 self.walk_dir = -1
                 self.facing_right = False
             self.body.set_position(next_x, float(work_area.bottom - self.miku_height))

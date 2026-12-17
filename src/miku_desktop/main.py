@@ -14,6 +14,7 @@ from miku_desktop.paths import get_audio_dir, get_config_path, get_icons_dir, ge
 from miku_desktop.ui.avatar_window import AvatarWindow
 from miku_desktop.ui.settings_dialog import SettingsDialog
 from miku_desktop.ui.tray import MikuTrayIcon
+from miku_desktop.ui.zone_overlay import ZoneOverlayManager
 from miku_desktop.win32.hooks import WinEventHookManager
 from miku_desktop.win32.window_tracker import Win32WindowTracker
 from miku_desktop.win32.zorder import ZOrderManager
@@ -71,6 +72,7 @@ def main() -> int:
 
     icon_path = get_icons_dir() / "tray_39.png"
     settings_dialog = SettingsDialog(config=config, icon_path=icon_path)
+    zone_overlay = ZoneOverlayManager(config=config)
     tray = MikuTrayIcon(icon_path=icon_path, enabled=config.enabled)
 
     # Event-driven Win32 hooks (zero heavy polling)
@@ -87,6 +89,7 @@ def main() -> int:
         new_cfg.last_y = int(round(avatar.fsm.y))
         state["config"] = new_cfg
         avatar.apply_config(new_cfg)
+        zone_overlay.sync_config(new_cfg)
         tray.set_enabled_state(new_cfg.enabled)
         settings_dialog.sync_from_config(new_cfg)
         save_config(new_cfg, cfg_path)
@@ -105,6 +108,11 @@ def main() -> int:
             volume=cur.volume,
             muted=cur.muted,
             sit_only_mode=cur.sit_only_mode,
+            zone_full_screen=cur.zone_full_screen,
+            zone_left_enabled=cur.zone_left_enabled,
+            zone_right_enabled=cur.zone_right_enabled,
+            zone_left_pct=cur.zone_left_pct,
+            zone_right_pct=cur.zone_right_pct,
             last_x=int(round(avatar.fsm.x)),
             last_y=int(round(avatar.fsm.y)),
         )
@@ -112,6 +120,7 @@ def main() -> int:
 
     def on_quit() -> None:
         hooks.stop()
+        zone_overlay.hide_all()
         avatar.stop_and_hide()
         tray.hide()
         cur = state["config"]
@@ -121,6 +130,8 @@ def main() -> int:
         app.quit()
 
     settings_dialog.config_changed.connect(apply_and_save)
+    settings_dialog.zone_edit_toggled.connect(zone_overlay.set_editing)
+    zone_overlay.config_changed.connect(apply_and_save)
     tray.open_settings_requested.connect(open_settings)
     tray.toggle_enabled_requested.connect(toggle_enabled)
     tray.quit_requested.connect(on_quit)

@@ -14,6 +14,7 @@ from miku_desktop.config import AppConfig
 from miku_desktop.core.fsm import MikuFSM, MikuState
 from miku_desktop.core.geometry import Point, Rect, WindowSnapshot
 from miku_desktop.core.physics import DragVelocityTracker
+from miku_desktop.core.zones import ZoneSettings
 from miku_desktop.win32.types import WindowProvider
 from miku_desktop.win32.zorder import ZOrderManager
 
@@ -67,6 +68,13 @@ class AvatarWindow(QWidget):
             miku_height=h,
             sit_only_mode=config.sit_only_mode,
             sit_hips_ratio=self._sprites.sit_hips_ratio,
+            zones=ZoneSettings(
+                full_screen=config.zone_full_screen,
+                left_enabled=config.zone_left_enabled,
+                right_enabled=config.zone_right_enabled,
+                left_pct=config.zone_left_pct,
+                right_pct=config.zone_right_pct,
+            ),
         )
         self.move(int(round(self.fsm.x)), int(round(self.fsm.y)))
 
@@ -131,6 +139,15 @@ class AvatarWindow(QWidget):
         self._audio.set_volume(cfg.volume)
         self._audio.set_muted(cfg.muted)
         self.fsm.set_sit_only_mode(cfg.sit_only_mode)
+        self.fsm.set_zones(
+            ZoneSettings(
+                full_screen=cfg.zone_full_screen,
+                left_enabled=cfg.zone_left_enabled,
+                right_enabled=cfg.zone_right_enabled,
+                left_pct=cfg.zone_left_pct,
+                right_pct=cfg.zone_right_pct,
+            )
+        )
 
         w, h = self._sprites.scaled_size()
         if self.width() != w or self.height() != h:

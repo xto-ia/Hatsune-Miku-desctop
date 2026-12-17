@@ -13,6 +13,9 @@ MIN_SCALE = 0.5
 MAX_SCALE = 2.0
 MIN_VOLUME = 0.0
 MAX_VOLUME = 1.0
+MIN_ZONE_PCT = 5
+MAX_ZONE_PCT = 100
+DEFAULT_ZONE_PCT = 25
 
 
 def clamp(value: float, lo: float, hi: float) -> float:
@@ -29,6 +32,11 @@ class AppConfig:
     volume: float = 0.7
     muted: bool = False
     sit_only_mode: bool = False
+    zone_full_screen: bool = False
+    zone_left_enabled: bool = True
+    zone_right_enabled: bool = True
+    zone_left_pct: int = DEFAULT_ZONE_PCT
+    zone_right_pct: int = DEFAULT_ZONE_PCT
     last_x: int | None = None
     last_y: int | None = None
 
@@ -38,6 +46,27 @@ class AppConfig:
         self.volume = round(clamp(self.volume, MIN_VOLUME, MAX_VOLUME), 2)
         self.muted = bool(self.muted)
         self.sit_only_mode = bool(self.sit_only_mode)
+        self.zone_full_screen = bool(self.zone_full_screen)
+        self.zone_left_enabled = bool(self.zone_left_enabled)
+        self.zone_right_enabled = bool(self.zone_right_enabled)
+        self.zone_left_pct = int(round(clamp(self.zone_left_pct, MIN_ZONE_PCT, MAX_ZONE_PCT)))
+        self.zone_right_pct = int(round(clamp(self.zone_right_pct, MIN_ZONE_PCT, MAX_ZONE_PCT)))
+
+        # Auto-enable full-screen zone mode if both zones are disabled or they overlap
+        if not self.zone_full_screen:
+            both_disabled = not self.zone_left_enabled and not self.zone_right_enabled
+            overlapping = (
+                self.zone_left_enabled
+                and self.zone_right_enabled
+                and (self.zone_left_pct + self.zone_right_pct) >= 100
+            )
+            single_full = (
+                (self.zone_left_enabled and self.zone_left_pct >= 100)
+                or (self.zone_right_enabled and self.zone_right_pct >= 100)
+            )
+            if both_disabled or overlapping or single_full:
+                self.zone_full_screen = True
+
         if self.last_x is not None:
             self.last_x = int(self.last_x)
         if self.last_y is not None:
@@ -56,6 +85,11 @@ class AppConfig:
             "volume",
             "muted",
             "sit_only_mode",
+            "zone_full_screen",
+            "zone_left_enabled",
+            "zone_right_enabled",
+            "zone_left_pct",
+            "zone_right_pct",
             "last_x",
             "last_y",
         }

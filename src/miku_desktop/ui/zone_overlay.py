@@ -1,0 +1,199 @@
+"""Interactive semi-transparent red full-height overlay rectangles for screen zoning."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+from PySide6.QtCore import QObject, QRect, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QMouseEvent, QPainter, QPaintEvent, QPen
+from PySide6.QtWidgets import QApplication, QWidget
+
+from miku_desktop.config import AppConfig, MIN_ZONE_PCT
+
+
+class ZoneBandWidget(QWidget):
+    """Full-height semi-transparent red rectangle whose inner edge can be dragged horizontally."""
+
+    pct_changed = Signal(str, int)  # (side: 'left'|'right', new_pct)
+
+    HANDLE_GRAB_PX = 16
+
+    def __init__(self, side: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.side = side  # "left" or "right"
+        self._pct = 25
+        self._screen_rect = QRect(0, 0, 1920, 1080)
+        self._dragging_edge = False
+
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowStaysOnTopHint
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setMouseTracking(True)
+
+    def update_geometry(self, screen_rect: QRect, pct: int) -> None:
+        self._screen_rect = screen_rect
+        self._pct = max(MIN_ZONE_PCT, min(100, int(pct)))
+        w = max(24, int(round(screen_rect.width() * (self._pct / 100.0))))
+        h = screen_rect.height()
+        if self.side == "left":
+            self.setGeometry(screen_rect.left(), screen_rect.top(), w, h)
+        else:
+            self.setGeometry(screen_rect.right() - w + 1, screen_rect.top(), w, h)
+        self.update()
+
+    def _is_on_inner_handle(self, local_x: int) -> bool:
+        if self.side == "left":
+            return local_x >= self.width() - self.HANDLE_GRAB_PX
+        return local_x <= self.HANDLE_GRAB_PX
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            # Allow grabbing either the inner border or anywhere inside the band to drag smoothly
+            self._dragging_edge = True
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+            event.accept()
+            return
+        event.ignore()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._dragging_edge:
+            gx = event.globalPosition().toPoint().x()
+            sw = max(1, self._screen_rect.width())
+            if self.side == "left":
+                raw_pct = int(round(((gx - self._screen_rect.left()) / sw) * 100.0))
+            else:
+                raw_pct = int(round(((self._screen_rect.right() - gx) / sw) * 100.0))
+            new_pct = max(MIN_ZONE_PCT, min(100, raw_pct))
+            if new_pct != self._pct:
+                self._pct = new_pct
+                self.pct_changed.emit(self.side, new_pct)
+            event.accept()
+            return
+
+        if self._is_on_inner_handle(int(event.position().x())):
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+        else:
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        event.accept()
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self._dragging_edge:
+            self._dragging_edge = False
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            event.accept()
+            return
+        event.ignore()
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        # Semi-transparent red fill
+        painter.fillRect(self.rect(), QColor(220, 42, 64, 78))
+
+        # Crisp draggable inner border line
+        pen = QPen(QColor(255, 76, 98, 235), 4)
+        painter.setPen(pen)
+        if self.side == "left":
+            x = self.width() - 2
+            painter.drawLine(x, 0, x, self.height())
+        else:
+            painter.drawLine(2, 0, 2, self.height())
+
+        # Percentage badge in the vertical center
+        label = f"{'Ліва' if self.side == 'left' else 'Права'}: {self._pct}%"
+        font = QFont("Segoe UI", 11, QFont.Weight.DemiBold)
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+        tw = fm.horizontalAdvance(label) + 20
+        th = fm.height() + 10
+        if self.width() >= tw + 8:
+            bx = (self.width() - tw) // 2
+            by = (self.height() - th) // 2
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(18, 18, 24, 210))
+            painter.drawRoundedRect(bx, by, tw, th, 8, 8)
+            painter.setPen(QColor(255, 110, 128))
+            painter.drawText(QRect(bx, by, tw, th), Qt.AlignmentFlag.AlignCenter, label)
+
+        painter.end()
+
+
+class ZoneOverlayManager(QObject):
+    """Coordinates left and right red zone overlay bands during zone-editing mode."""
+
+    config_changed = Signal(object)  # emits updated AppConfig
+
+    def __init__(self, config: AppConfig, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._config = replace(config)
+        self._editing = False
+
+        self.left_band = ZoneBandWidget("left")
+        self.right_band = ZoneBandWidget("right")
+        self.left_band.pct_changed.connect(self._on_band_resized)
+        self.right_band.pct_changed.connect(self._on_band_resized)
+
+    @property
+    def is_editing(self) -> bool:
+        return self._editing
+
+    def _screen_rect(self) -> QRect:
+        screen = QApplication.primaryScreen()
+        return screen.geometry() if screen else QRect(0, 0, 1920, 1080)
+
+    def set_editing(self, active: bool) -> None:
+        self._editing = bool(active)
+        self._refresh()
+
+    def sync_config(self, config: AppConfig) -> None:
+        self._config = replace(config)
+        self._refresh()
+
+    def _refresh(self) -> None:
+        if not self._editing or self._config.zone_full_screen:
+            self.left_band.hide()
+            self.right_band.hide()
+            return
+
+        srect = self._screen_rect()
+        if self._config.zone_left_enabled:
+            self.left_band.update_geometry(srect, self._config.zone_left_pct)
+            self.left_band.show()
+        else:
+            self.left_band.hide()
+
+        if self._config.zone_right_enabled:
+            self.right_band.update_geometry(srect, self._config.zone_right_pct)
+            self.right_band.show()
+        else:
+            self.right_band.hide()
+
+    def _on_band_resized(self, side: str, new_pct: int) -> None:
+        left_pct = new_pct if side == "left" else self._config.zone_left_pct
+        right_pct = new_pct if side == "right" else self._config.zone_right_pct
+        updated = AppConfig(
+            enabled=self._config.enabled,
+            scale=self._config.scale,
+            volume=self._config.volume,
+            muted=self._config.muted,
+            sit_only_mode=self._config.sit_only_mode,
+            zone_full_screen=False,  # AppConfig.__post_init__ auto-enables if overlapping!
+            zone_left_enabled=self._config.zone_left_enabled,
+            zone_right_enabled=self._config.zone_right_enabled,
+            zone_left_pct=left_pct,
+            zone_right_pct=right_pct,
+            last_x=self._config.last_x,
+            last_y=self._config.last_y,
+        )
+        self._config = updated
+        self._refresh()
+        self.config_changed.emit(updated)
+
+    def hide_all(self) -> None:
+        self._editing = False
+        self.left_band.hide()
+        self.right_band.hide()
