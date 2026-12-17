@@ -84,3 +84,18 @@ def test_avatar_stops_timer_when_disabled(qtbot, temp_assets_dir: Path, work_are
     win.apply_config(AppConfig(enabled=False, muted=True))
     assert win.tick_timer.isActive() is False
     assert win.isVisible() is False
+
+
+def test_avatar_ground_shadow_only_when_standing(qtbot, temp_assets_dir: Path, work_area: Rect) -> None:
+    win = _make_avatar(qtbot, temp_assets_dir, work_area)
+    win.fsm.state = MikuState.IDLE
+    assert win.should_draw_ground_shadow() is True
+
+    win.fsm.state = MikuState.WALK
+    assert win.should_draw_ground_shadow() is True
+
+    win.fsm.state = MikuState.SIT_WINDOW
+    assert win.should_draw_ground_shadow() is False
+
+    win.fsm.state = MikuState.FALL
+    assert win.should_draw_ground_shadow() is False

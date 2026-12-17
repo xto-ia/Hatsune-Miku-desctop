@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtGui import QContextMenuEvent, QCursor, QMouseEvent, QPainter, QPaintEvent
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QContextMenuEvent, QCursor, QMouseEvent, QPainter, QPaintEvent, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
 from miku_desktop.assets.sprite_manager import SpriteManager
@@ -407,10 +407,48 @@ class AvatarWindow(QWidget):
         """No context menu on Miku by design."""
         event.ignore()
 
+    STANDING_SHADOW_STATES = frozenset(
+        {
+            MikuState.IDLE,
+            MikuState.WALK,
+            MikuState.LAND,
+            MikuState.GREET,
+            MikuState.DANCE_MIKU,
+            MikuState.SPECIAL_LEEK,
+            MikuState.TRACK_MOUSE,
+        }
+    )
+
+    def should_draw_ground_shadow(self) -> bool:
+        """Return True when Miku is standing on a surface so a soft contact shadow grounds her."""
+        return (
+            not self._is_dragging
+            and abs(self._render_angle_deg) < 0.15
+            and self.fsm.state in self.STANDING_SHADOW_STATES
+        )
+
     def paintEvent(self, _event: QPaintEvent) -> None:
         if self._current_pixmap is None or self._current_pixmap.isNull():
             return
         painter = QPainter(self)
+
+        # Draw soft elliptical contact shadow under Miku's feet when standing
+        if self.should_draw_ground_shadow():
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            w = float(self.width())
+            h = float(self.height())
+            cx = w * 0.5
+            cy = h * 0.962
+            rx = w * 0.21
+            ry = h * 0.032
+            grad = QRadialGradient(QPointF(cx, cy), rx)
+            grad.setColorAt(0.0, QColor(0, 0, 0, 115))
+            grad.setColorAt(0.55, QColor(0, 0, 0, 52))
+            grad.setColorAt(1.0, QColor(0, 0, 0, 0))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(grad)
+            painter.drawEllipse(QRectF(cx - rx, cy - ry, rx * 2.0, ry * 2.0))
+
         if abs(self._render_angle_deg) >= 0.15:
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
             px = float(self._grab_pivot.x())
