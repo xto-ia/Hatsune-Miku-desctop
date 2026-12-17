@@ -326,18 +326,18 @@ def apply_pose(arm: bpy.types.Object, leek: bpy.types.Object, anim: str, idx: in
         apply_hair_gravity(arm, head_rx=head_rx, head_ry=head_ry, sway_deg=s * 1.8)
 
     elif anim == "drag":
+        # Calm dangling pose: relaxed arms, zero baked body tilt (pendulum handles swing),
+        # legs gently swinging forward and backward in alternating rhythm.
         s = math.sin(phase)
-        arm.rotation_euler = (0.0, math.radians(s * 5.0), 0.0)
-        rot_world(arm, "左腕", -15, 16, 0)
-        rot_world(arm, "右腕", -15, -16, 0)
-        rot_world(arm, "左ひじ", -25, 0, -18)
-        rot_world(arm, "右ひじ", -25, 0, 18)
-        rot_world(arm, "左足", -18 + s * 22, 6, 0)
-        rot_world(arm, "左ひざ", 26 + abs(s) * 20, 0, 0)
-        rot_world(arm, "右足", -18 - s * 22, -6, 0)
-        rot_world(arm, "右ひざ", 26 + abs(s) * 20, 0, 0)
-        rot_world(arm, "頭", -5, s * 6.0, 0)
-        apply_hair_gravity(arm, head_rx=-5.0, head_ry=s * 11.0, sway_deg=s * 4.0, lift_deg=7.0)
+        apply_relaxed_arms(arm, extra_l=(-6, -5, 4), extra_r=(-6, 5, -4))
+        rot_world(arm, "上半身", 2.0, 0, 0)
+        rot_world(arm, "左足", -6.0 + s * 15.0, 2.0, 0)
+        rot_world(arm, "左ひざ", 12.0 + max(0.0, -s) * 10.0, 0, 0)
+        rot_world(arm, "右足", -6.0 - s * 15.0, -2.0, 0)
+        rot_world(arm, "右ひざ", 12.0 + max(0.0, s) * 10.0, 0, 0)
+        head_rx = 2.0 + math.cos(phase) * 1.5
+        rot_world(arm, "頭", head_rx, 0, 0)
+        apply_hair_gravity(arm, head_rx=head_rx, head_ry=0.0, sway_deg=s * 1.5, lift_deg=1.5)
 
     elif anim == "fall":
         s = math.sin(phase)
@@ -514,7 +514,7 @@ def main() -> None:
         ("walk", 8, 14, True, {}),
         ("sit_taskbar", 8, 10, True, {}),
         ("sit_window", 8, 10, True, {}),
-        ("drag", 6, 16, True, {}),
+        ("drag", 8, 12, True, {}),
         ("fall", 4, 14, True, {}),
         ("land", 3, 16, False, {}),
         ("jump_to_window", 4, 14, False, {}),

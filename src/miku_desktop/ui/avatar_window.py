@@ -89,7 +89,8 @@ class AvatarWindow(QWidget):
         self._press_global_pos = QPoint()
         self._drag_offset = QPoint()
         self._grab_pivot = QPoint(w // 2, int(h * 0.30))
-        self._vel_tracker = DragVelocityTracker(max_speed=1350.0)
+        self._last_drag_global_x: int = 0
+        self._vel_tracker = DragVelocityTracker(max_speed=1550.0)
         self._pendulum = GrabPendulum()
         self._render_angle_deg: float = 0.0
 
@@ -296,13 +297,16 @@ class AvatarWindow(QWidget):
             self.move(nx, ny)
             self._last_painted_pos = (nx, ny)
 
-        # Update physical pendulum angle during DRAG, or smoothly decay back to upright afterwards
+        # Update physical pendulum angle during DRAG, subtle cartoon lean in FALL, or decay to 0
         prev_angle = self._render_angle_deg
         if self._is_dragging and self.fsm.state == MikuState.DRAG:
-            vx, _ = self._vel_tracker.compute_velocity()
-            self._render_angle_deg = self._pendulum.step(dt, vx)
+            self._render_angle_deg = self._pendulum.step(dt)
+        elif self.fsm.state == MikuState.FALL:
+            # Playful cartoon tilt leaning into horizontal travel during throw arc
+            target_lean = max(-16.0, min(16.0, self.fsm.body.vx * 0.014))
+            self._render_angle_deg += (target_lean - self._render_angle_deg) * min(1.0, dt * 10.0)
         elif abs(self._render_angle_deg) > 0.05:
-            self._render_angle_deg = self._pendulum.decay_to_zero(dt, rate=9.0)
+            self._render_angle_deg = self._pendulum.decay_to_zero(dt, rate=11.0)
         else:
             self._render_angle_deg = 0.0
 
@@ -343,6 +347,7 @@ class AvatarWindow(QWidget):
             delta = gpos - self._press_global_pos
             if abs(delta.x()) + abs(delta.y()) >= self.DRAG_THRESHOLD_PX:
                 self._is_dragging = True
+                self._last_drag_global_x = gpos.x()
                 grab_y_ratio = self._grab_pivot.y() / max(1.0, float(self.height()))
                 self._pendulum.reset(grab_y_ratio=grab_y_ratio)
                 self._render_angle_deg = 0.0
@@ -355,11 +360,16 @@ class AvatarWindow(QWidget):
                 self._last_painted_key = None
 
         if self._is_dragging:
+            dx = gpos.x() - self._last_drag_global_x
+            self._last_drag_global_x = gpos.x()
+            if dx != 0:
+                self._render_angle_deg = self._pendulum.apply_drag_delta(float(dx))
             new_pos = gpos - self._drag_offset
             self.fsm.on_drag_move(float(new_pos.x()), float(new_pos.y()))
             self.move(new_pos)
             self._last_painted_pos = (new_pos.x(), new_pos.y())
             self._vel_tracker.add_sample(float(new_pos.x()), float(new_pos.y()), time.perf_counter())
+            self.update()
         event.accept()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:

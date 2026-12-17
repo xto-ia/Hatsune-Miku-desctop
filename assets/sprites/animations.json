@@ -35,8 +35,8 @@
     },
     "drag": {
       "file": "drag.png",
-      "frames": 6,
-      "fps": 16,
+      "frames": 8,
+      "fps": 12,
       "loop": true
     },
     "fall": {
