@@ -116,3 +116,9 @@ def test_sit_hips_ratio_seats_hips_on_window_top(work_area: Rect) -> None:
     assert fsm.state == MikuState.SIT_WINDOW
     # Hips rest at win.rect.top (400), legs dangle 66px below!
     assert abs(fsm.y - (400.0 - 200.0 * 0.67)) < 1e-3
+
+    # Clicking while on window enters standing GREET -> boots stand right on win.rect.top (400)
+    fsm.on_click()
+    fsm.update(0.05, work_area, [win])
+    assert fsm.state == MikuState.GREET
+    assert abs(fsm.y - (400.0 - 200.0)) < 1e-3

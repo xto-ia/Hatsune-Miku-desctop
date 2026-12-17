@@ -106,6 +106,12 @@ class MikuFSM:
         """Vertical offset from sprite top down to Miku's hips when sitting (so legs dangle over edges)."""
         return self.miku_height * self.sit_hips_ratio
 
+    def _current_anchor_height(self) -> float:
+        """Return vertical anchor height: hips when sitting/sleeping, boots when standing."""
+        if self.state in (MikuState.SIT_WINDOW, MikuState.SIT_TASKBAR, MikuState.SLEEP):
+            return self.sit_anchor_height
+        return float(self.miku_height)
+
     @property
     def needs_topmost(self) -> bool:
         """True when Miku should stay HWND_TOPMOST; False when bound behind other windows on target_window."""
@@ -392,7 +398,7 @@ class MikuFSM:
                 self._trigger_jump_off(events)
                 return events
 
-            self.body.set_position(new_x, float(win.rect.top - self.sit_anchor_height))
+            self.body.set_position(new_x, float(win.rect.top - self._current_anchor_height()))
 
         # 2. Active physics fall
         if self.state == MikuState.FALL:
