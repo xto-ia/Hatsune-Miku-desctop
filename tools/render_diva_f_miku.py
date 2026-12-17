@@ -136,37 +136,59 @@ def setup_scene() -> tuple[bpy.types.Object, bpy.types.Object]:
 
 
 def _create_leek_prop(arm: bpy.types.Object) -> bpy.types.Object:
-    bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=0.032, depth=0.55, location=(0, 0, 0))
+    """Create an iconic 3D Hatsune Miku leek (white bulb + green stalk + V-shaped leaves)."""
+    bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=0.025, depth=0.44, location=(0, 0, 0))
     leek = bpy.context.active_object
     leek.name = "MikuLeek"
+
+    # Build simple green leaf tips joined to top of leek
+    bpy.ops.mesh.primitive_cone_add(vertices=10, radius1=0.026, radius2=0.004, depth=0.22, location=(-0.03, 0, 0.28), rotation=(0, math.radians(-22), 0))
+    leaf1 = bpy.context.active_object
+    bpy.ops.mesh.primitive_cone_add(vertices=10, radius1=0.024, radius2=0.004, depth=0.20, location=(0.03, 0, 0.27), rotation=(0, math.radians(24), 0))
+    leaf2 = bpy.context.active_object
+
+    bpy.ops.object.select_all(action="DESELECT")
+    leek.select_set(True)
+    leaf1.select_set(True)
+    leaf2.select_set(True)
+    bpy.context.view_layer.objects.active = leek
+    bpy.ops.object.join()
 
     mat = bpy.data.materials.new("LeekMat")
     mat.use_nodes = True
     nt = mat.node_tree
     bsdf = nt.nodes.get("Principled BSDF")
-    grad = nt.nodes.new("ShaderNodeTexGradient")
-    ramp = nt.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].position = 0.0
-    ramp.color_ramp.elements[0].color = (0.94, 0.98, 0.90, 1.0)
-    ramp.color_ramp.elements[1].position = 0.45
-    ramp.color_ramp.elements[1].color = (0.28, 0.78, 0.24, 1.0)
-    mapping = nt.nodes.new("ShaderNodeMapping")
-    mapping.inputs["Rotation"].default_value = (0.0, math.radians(-90), 0.0)
+    bsdf.inputs["Roughness"].default_value = 0.42
     tex_coord = nt.nodes.new("ShaderNodeTexCoord")
-    nt.links.new(tex_coord.outputs["Generated"], mapping.inputs["Vector"])
-    nt.links.new(mapping.outputs["Vector"], grad.inputs["Vector"])
-    nt.links.new(grad.outputs["Fac"], ramp.inputs["Fac"])
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].position = 0.28
+    ramp.color_ramp.elements[0].color = (0.95, 0.98, 0.92, 1.0)
+    ramp.color_ramp.elements[1].position = 0.52
+    ramp.color_ramp.elements[1].color = (0.18, 0.72, 0.16, 1.0)
+    nt.links.new(tex_coord.outputs["Generated"], sep.inputs["Vector"])
+    nt.links.new(sep.outputs["Z"], ramp.inputs["Fac"])
     nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+    if "Emission Color" in bsdf.inputs:
+        nt.links.new(ramp.outputs["Color"], bsdf.inputs["Emission Color"])
+        bsdf.inputs["Emission Strength"].default_value = 0.10
     leek.data.materials.append(mat)
 
-    leek.parent = arm
-    leek.parent_type = "BONE"
-    leek.parent_bone = "右手首"
-    leek.scale = (1.0 / 112.98, 1.0 / 112.98, 1.0 / 112.98)
-    leek.location = (0.0, 0.0, 0.001)
-    leek.rotation_euler = (math.radians(20), 0.0, 0.0)
     leek.hide_render = True
     return leek
+
+
+def _attach_leek_to_right_hand(arm: bpy.types.Object, leek: bpy.types.Object, tilt_deg: float = 0.0) -> None:
+    """Snap leek directly into Miku's evaluated right palm/fingers in world coordinates."""
+    bpy.context.view_layer.update()
+    pb = arm.pose.bones.get("右中指１") or arm.pose.bones.get("右手首")
+    if pb is None:
+        return
+    palm_world = arm.matrix_world @ pb.matrix
+    pos = palm_world.translation
+    leek.location = (pos.x, pos.y - 0.02, pos.z + 0.12)
+    leek.rotation_euler = (math.radians(10.0), math.radians(-14.0 + tilt_deg), 0.0)
+    leek.hide_render = False
 
 
 BASE_ARM_LOC = mathutils.Vector((0.0, 0.00026485, 0.00401848))
@@ -216,13 +238,36 @@ def apply_relaxed_arms(arm: bpy.types.Object, extra_l: tuple[float, float, float
     rot_world(arm, "右ひじ", 0, -6, 8)
 
 
-def apply_hair_sway(arm: bpy.types.Object, sway_deg: float = 0.0, lift_deg: float = 0.0) -> None:
-    for i, bname in enumerate(["左髪１", "左髪２", "左髪３", "左髪４"], start=1):
-        rot_world(arm, bname, lift_deg * 0.4, sway_deg * (0.4 + 0.15 * i) - lift_deg * 0.5, 0)
-    for i, bname in enumerate(["右髪１", "右髪２", "右髪３", "右髪４"], start=1):
-        rot_world(arm, bname, lift_deg * 0.4, sway_deg * (0.4 + 0.15 * i) + lift_deg * 0.5, 0)
-    rot_world(arm, "tie1", lift_deg * 0.3, sway_deg * 0.5, 0)
-    rot_world(arm, "tie2", lift_deg * 0.2, sway_deg * 0.7, 0)
+def apply_hair_gravity(
+    arm: bpy.types.Object,
+    head_rx: float = 0.0,
+    head_ry: float = 0.0,
+    sway_deg: float = 0.0,
+    lift_deg: float = 0.0,
+) -> None:
+    """Keep twintails hanging physically downward under gravity with subtle damped sway.
+
+    Rule (ANIMATIONS_GUIDE.md): counter-rotate upper hair bones against head tilt so tails
+    always point down (-Z), and cap sway/lift so hair never sticks out unnaturally.
+    """
+    sway = max(-5.0, min(5.0, sway_deg))
+    lift = max(0.0, min(10.0, lift_deg))
+    # Counter-rotate segment 1 against head pitch/roll so gravity keeps tails vertical
+    comp_x = -head_rx * 0.75
+    comp_y = -head_ry * 0.80
+
+    rot_world(arm, "左髪１", comp_x + lift * 0.25, comp_y + sway * 0.45 - lift * 0.35, 0)
+    rot_world(arm, "左髪２", lift * 0.15, sway * 0.35 - lift * 0.25, 0)
+    rot_world(arm, "左髪３", 0, sway * 0.20, 0)
+    rot_world(arm, "左髪４", 0, sway * 0.10, 0)
+
+    rot_world(arm, "右髪１", comp_x + lift * 0.25, comp_y + sway * 0.45 + lift * 0.35, 0)
+    rot_world(arm, "右髪２", lift * 0.15, sway * 0.35 + lift * 0.25, 0)
+    rot_world(arm, "右髪３", 0, sway * 0.20, 0)
+    rot_world(arm, "右髪４", 0, sway * 0.10, 0)
+
+    rot_world(arm, "tie1", lift * 0.2, sway * 0.35, 0)
+    rot_world(arm, "tie2", lift * 0.1, sway * 0.45, 0)
 
 
 def apply_pose(arm: bpy.types.Object, leek: bpy.types.Object, anim: str, idx: int, total: int) -> None:
@@ -231,48 +276,58 @@ def apply_pose(arm: bpy.types.Object, leek: bpy.types.Object, anim: str, idx: in
 
     if anim == "idle":
         breath = math.sin(phase)
-        apply_relaxed_arms(arm, extra_l=(0, breath * 2.5, 0), extra_r=(0, -breath * 2.5, 0))
-        rot_world(arm, "上半身2", breath * 1.8, 0, 0)
-        rot_world(arm, "頭", breath * 1.5, math.sin(phase * 0.5) * 3.0, 0)
-        apply_hair_sway(arm, sway_deg=breath * 4.0)
+        apply_relaxed_arms(arm, extra_l=(0, breath * 2.0, 0), extra_r=(0, -breath * 2.0, 0))
+        rot_world(arm, "上半身2", breath * 1.5, 0, 0)
+        head_rx = breath * 1.2
+        head_ry = math.sin(phase * 0.5) * 2.5
+        rot_world(arm, "頭", head_rx, head_ry, 0)
+        apply_hair_gravity(arm, head_rx=head_rx, head_ry=head_ry, sway_deg=breath * 2.0)
 
     elif anim == "walk":
-        # Turn Miku 3/4 to the right (+X) so walking looks super natural!
-        arm.rotation_euler = (0.0, 0.0, math.radians(52))
+        # Natural anime 3/4 walk cycle facing right (+X)
+        arm.rotation_euler = (0.0, 0.0, math.radians(34))
         s = math.sin(phase)
         c = math.cos(phase)
-        set_world_offset(arm, 0.0, 0.0, abs(s) * 0.06)
-        apply_relaxed_arms(arm, extra_l=(s * 24, 0, s * 14), extra_r=(-s * 24, 0, -s * 14))
-        rot_world(arm, "左足", -s * 28, 0, 0)
-        rot_world(arm, "左ひざ", max(0.0, s) * 36 + 6, 0, 0)
-        rot_world(arm, "右足", s * 28, 0, 0)
-        rot_world(arm, "右ひざ", max(0.0, -s) * 36 + 6, 0, 0)
-        rot_world(arm, "上半身", 4.0, 0, -s * 8.0)
-        rot_world(arm, "頭", -2.0, 0, -28.0)  # glance slightly toward viewer
-        apply_hair_sway(arm, sway_deg=c * 8.0, lift_deg=6.0)
+        # Gentle vertical step bounce (two peaks per stride)
+        set_world_offset(arm, 0.0, 0.0, abs(s) * 0.035)
+        # Natural forward/back leg swing (negative X = thigh forward, positive X = shin back)
+        l_thigh = -s * 22.0
+        r_thigh = s * 22.0
+        l_knee = max(0.0, -c) * 28.0 + 5.0
+        r_knee = max(0.0, c) * 28.0 + 5.0
+        rot_world(arm, "左足", l_thigh, 0, 0)
+        rot_world(arm, "左ひざ", l_knee, 0, 0)
+        rot_world(arm, "右足", r_thigh, 0, 0)
+        rot_world(arm, "右ひざ", r_knee, 0, 0)
+        # Opposite arm swing (relaxed arms at sides swinging forward/back gently)
+        apply_relaxed_arms(arm, extra_l=(s * 18.0, 0, 0), extra_r=(-s * 18.0, 0, 0))
+        rot_world(arm, "左ひじ", -12.0 - max(0.0, -s) * 12.0, 4, -6)
+        rot_world(arm, "右ひじ", -12.0 - max(0.0, s) * 12.0, -4, 6)
+        # Slight torso lean and counter-twist
+        rot_world(arm, "上半身", 3.0, 0, -s * 5.0)
+        rot_world(arm, "頭", -2.0, 0, -14.0)
+        apply_hair_gravity(arm, head_rx=-2.0, head_ry=0.0, sway_deg=c * 3.0, lift_deg=2.0)
 
     elif anim in ("sit_taskbar", "sit_window"):
         s = math.sin(phase)
-        # Drop hips down so she sits right on the bottom edge / window titlebar!
         set_world_offset(arm, 0.0, 0.0, -0.36)
         rot_world(arm, "下半身", -6, 0, 0)
         rot_world(arm, "上半身", 6 + s * 1.5, 0, 0)
-        # Thighs forward (-82 deg X), knees bent down (+82 deg X) with gentle foot kick!
         rot_world(arm, "左足", -82, 4, 0)
-        rot_world(arm, "左ひざ", 78 + s * 10, 0, 0)
+        rot_world(arm, "左ひざ", 78 + s * 8, 0, 0)
         rot_world(arm, "右足", -82, -4, 0)
-        rot_world(arm, "右ひざ", 78 - s * 10, 0, 0)
-        # Lift front skirt bones slightly so thighs don't clip
+        rot_world(arm, "右ひざ", 78 - s * 8, 0, 0)
         for sk in ("スカート_0_0", "スカート_1_0", "スカート_12_0", "スカート_13_0", "スカート_14_0", "スカート_15_0", "スカート_11_0"):
             rot_world(arm, sk, -35, 0, 0)
         apply_relaxed_arms(arm, extra_l=(-18, -6, 12), extra_r=(-18, 6, -12))
-        rot_world(arm, "頭", 3 + s * 2.0, s * 4.0, 0)
-        apply_hair_sway(arm, sway_deg=s * 3.5)
+        head_rx = 3 + s * 1.5
+        head_ry = s * 3.0
+        rot_world(arm, "頭", head_rx, head_ry, 0)
+        apply_hair_gravity(arm, head_rx=head_rx, head_ry=head_ry, sway_deg=s * 1.8)
 
     elif anim == "drag":
         s = math.sin(phase)
-        arm.rotation_euler = (0.0, math.radians(s * 6.0), 0.0)
-        # Arms slightly out in surprise, legs kicking playfully
+        arm.rotation_euler = (0.0, math.radians(s * 5.0), 0.0)
         rot_world(arm, "左腕", -15, 16, 0)
         rot_world(arm, "右腕", -15, -16, 0)
         rot_world(arm, "左ひじ", -25, 0, -18)
@@ -281,20 +336,20 @@ def apply_pose(arm: bpy.types.Object, leek: bpy.types.Object, anim: str, idx: in
         rot_world(arm, "左ひざ", 26 + abs(s) * 20, 0, 0)
         rot_world(arm, "右足", -18 - s * 22, -6, 0)
         rot_world(arm, "右ひざ", 26 + abs(s) * 20, 0, 0)
-        rot_world(arm, "頭", -6, s * 8.0, 0)
-        apply_hair_sway(arm, sway_deg=s * 12.0, lift_deg=18.0)
+        rot_world(arm, "頭", -5, s * 6.0, 0)
+        apply_hair_gravity(arm, head_rx=-5.0, head_ry=s * 11.0, sway_deg=s * 4.0, lift_deg=7.0)
 
     elif anim == "fall":
         s = math.sin(phase)
-        rot_world(arm, "左腕", -10, -28, 0)
-        rot_world(arm, "右腕", -10, 28, 0)
+        rot_world(arm, "左腕", -10, -24, 0)
+        rot_world(arm, "右腕", -10, 24, 0)
         rot_world(arm, "左ひじ", -20, 0, -15)
         rot_world(arm, "右ひじ", -20, 0, 15)
         rot_world(arm, "左足", -14 + s * 10, 8, 0)
         rot_world(arm, "左ひざ", 32, 0, 0)
         rot_world(arm, "右足", -14 - s * 10, -8, 0)
         rot_world(arm, "右ひざ", 32, 0, 0)
-        apply_hair_sway(arm, sway_deg=s * 8.0, lift_deg=26.0)
+        apply_hair_gravity(arm, sway_deg=s * 3.0, lift_deg=10.0)
 
     elif anim == "land":
         crouch = [1.0, 0.5, 0.0][min(idx, 2)]
@@ -305,57 +360,64 @@ def apply_pose(arm: bpy.types.Object, leek: bpy.types.Object, anim: str, idx: in
         rot_world(arm, "右ひざ", 65 * crouch, 0, 0)
         rot_world(arm, "上半身", 14 * crouch, 0, 0)
         apply_relaxed_arms(arm, extra_l=(0, -14 * crouch, 0), extra_r=(0, 14 * crouch, 0))
-        apply_hair_sway(arm, lift_deg=12 * crouch)
+        apply_hair_gravity(arm, head_rx=14 * crouch, lift_deg=5 * crouch)
 
     elif anim in ("jump_to_window", "jump_off_window"):
         t = idx / max(1, total - 1)
-        rot_world(arm, "左腕", -20, -20 * (1 - t) + 15 * t, 0)
-        rot_world(arm, "右腕", -20, 20 * (1 - t) - 15 * t, 0)
+        rot_world(arm, "左腕", -20, -18 * (1 - t) + 15 * t, 0)
+        rot_world(arm, "右腕", -20, 18 * (1 - t) - 15 * t, 0)
         rot_world(arm, "左足", -32, 4, 0)
         rot_world(arm, "左ひざ", 58, 0, 0)
         rot_world(arm, "右足", -18, -4, 0)
         rot_world(arm, "右ひざ", 35, 0, 0)
-        apply_hair_sway(arm, lift_deg=20.0)
+        apply_hair_gravity(arm, lift_deg=8.0)
 
     elif anim == "greet":
         s = math.sin(phase * 2.0)
-        # Left arm relaxed, right arm raised waving cheerfully!
         apply_relaxed_arms(arm)
-        rot_world(arm, "右肩", 0, 15, 0)
-        rot_world(arm, "右腕", -18, 42, -10)
-        rot_world(arm, "右ひじ", -25, 35 + s * 22, 18)
-        rot_world(arm, "頭", -4, -10 + s * 4.0, 6)
-        rot_world(arm, "上半身", -3, -4, 0)
-        apply_hair_sway(arm, sway_deg=s * 7.0)
+        rot_world(arm, "右肩", 0, 12, 0)
+        rot_world(arm, "右腕", -18, 38, -10)
+        rot_world(arm, "右ひじ", -25, 32 + s * 20, 18)
+        head_rx, head_ry = -3.0, -8.0 + s * 3.0
+        rot_world(arm, "頭", head_rx, head_ry, 5.0)
+        rot_world(arm, "上半身", -2.0, -3.0, 0)
+        apply_hair_gravity(arm, head_rx=head_rx, head_ry=head_ry - 3.0, sway_deg=s * 2.5)
 
     elif anim == "dance_miku":
-        # Iconic "I'm thinking Miku, Miku, oo-ee-oo" left-right sway dance!
+        # Iconic "I'm thinking Miku, Miku, oo-ee-oo" left-right sway dance with gravity-anchored hair!
         s = math.sin(phase)
         bounce = abs(math.cos(phase))
-        set_world_offset(arm, s * 0.16, 0.0, bounce * 0.08)
-        rot_world(arm, "上半身", -4, s * 14.0, s * 8.0)
-        rot_world(arm, "頭", -4, -s * 16.0, -s * 6.0)
-        # Cute raised rhythmic arms swaying with beat
-        rot_world(arm, "左腕", -26, -10 + s * 28, -14)
-        rot_world(arm, "左ひじ", -42, -20 + s * 18, -22)
-        rot_world(arm, "右腕", -26, 10 + s * 28, 14)
-        rot_world(arm, "右ひじ", -42, 20 + s * 18, 22)
-        rot_world(arm, "左足", -10 * bounce, s * 8, 0)
-        rot_world(arm, "左ひざ", 18 * bounce, 0, 0)
-        rot_world(arm, "右足", -10 * bounce, s * 8, 0)
-        rot_world(arm, "右ひざ", 18 * bounce, 0, 0)
-        apply_hair_sway(arm, sway_deg=-s * 20.0, lift_deg=10.0 * bounce)
+        set_world_offset(arm, s * 0.14, 0.0, bounce * 0.06)
+        torso_ry = s * 12.0
+        head_ry = -s * 14.0
+        rot_world(arm, "上半身", -3, torso_ry, s * 6.0)
+        rot_world(arm, "頭", -3, head_ry, -s * 5.0)
+        rot_world(arm, "左腕", -24, -8 + s * 24, -12)
+        rot_world(arm, "左ひじ", -38, -18 + s * 16, -20)
+        rot_world(arm, "右腕", -24, 8 + s * 24, 12)
+        rot_world(arm, "右ひじ", -38, 18 + s * 16, 20)
+        rot_world(arm, "左足", -8 * bounce, s * 6, 0)
+        rot_world(arm, "左ひざ", 14 * bounce, 0, 0)
+        rot_world(arm, "右足", -8 * bounce, s * 6, 0)
+        rot_world(arm, "右ひざ", 14 * bounce, 0, 0)
+        apply_hair_gravity(arm, head_rx=-6.0, head_ry=torso_ry + head_ry, sway_deg=-s * 4.5, lift_deg=3.0 * bounce)
 
     elif anim == "special_leek":
         s = math.sin(phase)
-        leek.hide_render = False
         apply_relaxed_arms(arm)
-        rot_world(arm, "右肩", 0, 10, 0)
-        rot_world(arm, "右腕", -35, 18, -10)
-        rot_world(arm, "右ひじ", -45 + s * 25, 10, 15)
-        rot_world(arm, "頭", -3, -6 + s * 5, 4)
-        rot_world(arm, "上半身", 0, s * 5, 0)
-        apply_hair_sway(arm, sway_deg=s * 9.0)
+        # Raise right arm in front of chest and wave the leek right in her hand!
+        rot_world(arm, "右肩", 0, 8, 0)
+        rot_world(arm, "右腕", -42, -12, -16)
+        rot_world(arm, "右ひじ", -36 + s * 22, 16, 20)
+        rot_world(arm, "右手首", 0, s * 16, 0)
+        # Curl right fingers gently around the leek stem
+        for finger in ("右人指１", "右人指２", "右中指１", "右中指２", "右薬指１", "右薬指２", "右小指１", "右小指２"):
+            rot_world(arm, finger, 0, -45, 0)
+        head_rx, head_ry = -2.0, -5.0 + s * 4.0
+        rot_world(arm, "頭", head_rx, head_ry, 4.0)
+        rot_world(arm, "上半身", 0, s * 4.0, 0)
+        apply_hair_gravity(arm, head_rx=head_rx, head_ry=head_ry + s * 4.0, sway_deg=s * 3.0)
+        _attach_leek_to_right_hand(arm, leek, tilt_deg=s * 18.0)
 
     elif anim == "sleep":
         s = math.sin(phase)
@@ -370,23 +432,24 @@ def apply_pose(arm: bpy.types.Object, leek: bpy.types.Object, anim: str, idx: in
             rot_world(arm, sk, -35, 0, 0)
         apply_relaxed_arms(arm, extra_l=(-22, -4, 14), extra_r=(-22, 4, -14))
         rot_world(arm, "首", 16, 0, 0)
-        rot_world(arm, "頭", 18 + s * 3.0, 8, 0)
-        apply_hair_sway(arm, sway_deg=s * 2.0)
+        head_rx, head_ry = 18 + s * 2.5, 6.0
+        rot_world(arm, "頭", head_rx, head_ry, 0)
+        apply_hair_gravity(arm, head_rx=14 + 16 + head_rx, head_ry=head_ry, sway_deg=s * 1.0)
 
     elif anim == "track_mouse":
-        # 5 cols x 3 rows = 15 frames
         col = idx % 5
         row = idx // 5
-        # col 0 = viewer's left (-X) -> yaw negative Z; col 4 = viewer's right (+X) -> yaw positive Z
-        yaw = (col - 2) * 16.0
-        pitch = (row - 1) * 14.0
+        yaw = (col - 2) * 15.0
+        pitch = (row - 1) * 13.0
         apply_relaxed_arms(arm)
-        rot_world(arm, "上半身2", pitch * 0.15, 0, yaw * 0.18)
+        rot_world(arm, "上半身2", pitch * 0.15, 0, yaw * 0.16)
         rot_world(arm, "首", pitch * 0.35, 0, yaw * 0.35)
-        rot_world(arm, "頭", pitch * 0.55, -yaw * 0.12, yaw * 0.55)
+        head_rx = pitch * 0.50
+        head_ry = -yaw * 0.10
+        rot_world(arm, "頭", head_rx, head_ry, yaw * 0.52)
         rot_world(arm, "左目", pitch * 0.4, 0, yaw * 0.35)
         rot_world(arm, "右目", pitch * 0.4, 0, yaw * 0.35)
-        apply_hair_sway(arm, sway_deg=-yaw * 0.15)
+        apply_hair_gravity(arm, head_rx=pitch, head_ry=head_ry, sway_deg=0.0)
 
 
 def pack_sheet_with_blender(frame_paths: list[Path], out_path: Path) -> None:
