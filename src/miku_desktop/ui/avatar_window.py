@@ -222,12 +222,17 @@ class AvatarWindow(QWidget):
         qpos = QCursor.pos()
         cursor_pt = Point(float(qpos.x()), float(qpos.y()))
 
+        active_head_anchor = (
+            self._sprites.sit_head_anchor
+            if self.fsm.state in (MikuState.SIT_TASKBAR, MikuState.SIT_WINDOW, MikuState.TRACK_MOUSE_SIT)
+            else self._sprites.head_anchor
+        )
         events = self.fsm.update(
             dt=dt,
             work_area=work_area,
             windows=windows,
             cursor_pos=cursor_pt,
-            head_anchor=self._sprites.head_anchor,
+            head_anchor=active_head_anchor,
         )
 
         for snd in events.sounds:
@@ -242,7 +247,7 @@ class AvatarWindow(QWidget):
 
         # Advance animation frame
         anim_name = self.fsm.state.value
-        if self.fsm.state == MikuState.TRACK_MOUSE:
+        if self.fsm.state in (MikuState.TRACK_MOUSE, MikuState.TRACK_MOUSE_SIT):
             frame_idx = self.fsm.mouse_tracker.frame_index
             flip_x = False
         else:

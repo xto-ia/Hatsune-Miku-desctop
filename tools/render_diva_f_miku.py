@@ -451,6 +451,29 @@ def apply_pose(arm: bpy.types.Object, leek: bpy.types.Object, anim: str, idx: in
         rot_world(arm, "右目", pitch * 0.4, 0, yaw * 0.35)
         apply_hair_gravity(arm, head_rx=pitch, head_ry=head_ry, sway_deg=0.0)
 
+    elif anim == "track_mouse_sit":
+        col = idx % 5
+        row = idx // 5
+        yaw = (col - 2) * 15.0
+        pitch = (row - 1) * 13.0
+        set_world_offset(arm, 0.0, 0.0, -0.36)
+        rot_world(arm, "下半身", -6, 0, 0)
+        rot_world(arm, "上半身", 6 + pitch * 0.10, 0, yaw * 0.12)
+        rot_world(arm, "左足", -82, 4, 0)
+        rot_world(arm, "左ひざ", 78, 0, 0)
+        rot_world(arm, "右足", -82, -4, 0)
+        rot_world(arm, "右ひざ", 78, 0, 0)
+        for sk in ("スカート_0_0", "スカート_1_0", "スカート_12_0", "スカート_13_0", "スカート_14_0", "スカート_15_0", "スカート_11_0"):
+            rot_world(arm, sk, -35, 0, 0)
+        apply_relaxed_arms(arm, extra_l=(-18, -6, 12), extra_r=(-18, 6, -12))
+        rot_world(arm, "首", pitch * 0.35, 0, yaw * 0.35)
+        head_rx = pitch * 0.50
+        head_ry = -yaw * 0.10
+        rot_world(arm, "頭", head_rx, head_ry, yaw * 0.52)
+        rot_world(arm, "左目", pitch * 0.4, 0, yaw * 0.35)
+        rot_world(arm, "右目", pitch * 0.4, 0, yaw * 0.35)
+        apply_hair_gravity(arm, head_rx=6 + pitch, head_ry=head_ry, sway_deg=0.0)
+
 
 def pack_sheet_with_blender(frame_paths: list[Path], out_path: Path) -> None:
     """Pack horizontal RGBA sprite sheet using pure Blender image buffers (no external PIL needed)."""
@@ -501,6 +524,7 @@ def main() -> None:
         ("special_leek", 8, 14, True, {}),
         ("sleep", 6, 6, True, {}),
         ("track_mouse", 15, 24, False, {"grid_cols": 5, "grid_rows": 3}),
+        ("track_mouse_sit", 15, 24, False, {"grid_cols": 5, "grid_rows": 3}),
     ]
 
     manifest = {
@@ -509,6 +533,7 @@ def main() -> None:
         "display_width": DISPLAY_SIZE,
         "display_height": DISPLAY_SIZE,
         "head_anchor": [0.5, 0.22],
+        "sit_head_anchor": [0.5, 0.34],
         "sit_hips_ratio": 0.67,
         "animations": {},
     }

@@ -35,6 +35,7 @@ class MikuState(str, Enum):
     SPECIAL_LEEK = "special_leek"
     SLEEP = "sleep"
     TRACK_MOUSE = "track_mouse"
+    TRACK_MOUSE_SIT = "track_mouse_sit"
     HIDDEN_FULLSCREEN = "hidden_fullscreen"
 
 
@@ -110,14 +111,26 @@ class MikuFSM:
 
     def _current_anchor_height(self) -> float:
         """Return vertical anchor height: hips when sitting/sleeping, boots when standing."""
-        if self.state in (MikuState.SIT_WINDOW, MikuState.SIT_TASKBAR, MikuState.SLEEP):
+        if self.state in (
+            MikuState.SIT_WINDOW,
+            MikuState.SIT_TASKBAR,
+            MikuState.SLEEP,
+            MikuState.TRACK_MOUSE_SIT,
+        ):
             return self.sit_anchor_height
         return float(self.miku_height)
 
     @property
     def needs_topmost(self) -> bool:
         """True when Miku should stay HWND_TOPMOST; False when bound behind other windows on target_window."""
-        return self.state != MikuState.SIT_WINDOW or self.target_window_hwnd is None
+        if self.target_window_hwnd is not None and self.state in (
+            MikuState.SIT_WINDOW,
+            MikuState.TRACK_MOUSE_SIT,
+            MikuState.TRACK_MOUSE,
+            MikuState.GREET,
+        ):
+            return False
+        return True
 
     def set_size(self, width: int, height: int, work_area: Rect) -> None:
         """Update Miku's bounding box when scale changes, keeping her grounded."""
@@ -144,7 +157,12 @@ class MikuFSM:
         self.state = new_state
 
         if new_state != MikuState.SIT_WINDOW:
-            if new_state not in (MikuState.TRACK_MOUSE, MikuState.GREET, MikuState.HIDDEN_FULLSCREEN):
+            if new_state not in (
+                MikuState.TRACK_MOUSE,
+                MikuState.TRACK_MOUSE_SIT,
+                MikuState.GREET,
+                MikuState.HIDDEN_FULLSCREEN,
+            ):
                 self.target_window_hwnd = None
 
         if duration is not None:
@@ -395,6 +413,7 @@ class MikuFSM:
         if self.target_window_hwnd is not None and self.state in (
             MikuState.SIT_WINDOW,
             MikuState.TRACK_MOUSE,
+            MikuState.TRACK_MOUSE_SIT,
             MikuState.GREET,
         ):
             win = next((w for w in windows if w.hwnd == self.target_window_hwnd), None)
@@ -467,15 +486,13 @@ class MikuFSM:
                     events.zorder_changed |= zch
             return events
 
-        # 4. Mouse proximity tracking (Option A look-grid)
-        can_enter_track = (
-            self.target_window_hwnd is None or self._can_stand_on_target_window
-        )
-        if cursor_pos is not None and can_enter_track and self.state in (
+        # 4. Mouse proximity tracking (Option A look-grid: seated when sitting, standing when idle)
+        if cursor_pos is not None and self.state in (
             MikuState.IDLE,
             MikuState.SIT_TASKBAR,
             MikuState.SIT_WINDOW,
             MikuState.TRACK_MOUSE,
+            MikuState.TRACK_MOUSE_SIT,
         ):
             hx = self.body.x + self.miku_width * head_anchor[0]
             hy = self.body.y + self.miku_height * head_anchor[1]
@@ -483,13 +500,22 @@ class MikuFSM:
             dy = cursor_pos.y - hy
             was_active = self.mouse_tracker.is_active
             self.mouse_tracker.update(dt, dx, dy)
-            if self.mouse_tracker.is_active and self.state != MikuState.TRACK_MOUSE:
+            if self.mouse_tracker.is_active and self.state not in (
+                MikuState.TRACK_MOUSE,
+                MikuState.TRACK_MOUSE_SIT,
+            ):
                 self._pre_track_state = self.state
-                changed, zch = self._enter_state(MikuState.TRACK_MOUSE)
+                is_sitting = self.state in (MikuState.SIT_TASKBAR, MikuState.SIT_WINDOW)
+                next_track = MikuState.TRACK_MOUSE_SIT if is_sitting else MikuState.TRACK_MOUSE
+                changed, zch = self._enter_state(next_track)
                 events.state_changed |= changed
                 events.zorder_changed |= zch
                 return events
-            if not self.mouse_tracker.is_active and was_active and self.state == MikuState.TRACK_MOUSE:
+            if (
+                not self.mouse_tracker.is_active
+                and was_active
+                and self.state in (MikuState.TRACK_MOUSE, MikuState.TRACK_MOUSE_SIT)
+            ):
                 restore = (
                     MikuState.SIT_WINDOW
                     if self.target_window_hwnd is not None
@@ -499,12 +525,12 @@ class MikuFSM:
                 events.state_changed |= changed
                 events.zorder_changed |= zch
                 return events
-            if self.state == MikuState.TRACK_MOUSE:
+            if self.state in (MikuState.TRACK_MOUSE, MikuState.TRACK_MOUSE_SIT):
                 return events
 
         # 5. Grounding alignment on taskbar (hips on taskbar when sitting/sleeping, boots on taskbar when standing)
         if self.target_window_hwnd is None:
-            if self.state in (MikuState.SIT_TASKBAR, MikuState.SLEEP):
+            if self.state in (MikuState.SIT_TASKBAR, MikuState.SLEEP, MikuState.TRACK_MOUSE_SIT):
                 # Seat hips right on the top edge of the taskbar so legs dangle naturally
                 self.body.y = float(work_area.bottom - self.sit_anchor_height)
             elif self.state in (

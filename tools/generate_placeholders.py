@@ -488,6 +488,19 @@ def generate_placeholder_assets(assets_dir: Path, frame_size: int = 160) -> None
         loop=False,
         extra={"grid_cols": grid_cols, "grid_rows": grid_rows},
     )
+    sit_grid_frames: list[Image.Image] = []
+    for row in range(grid_rows):
+        ly = (row - 1) * 0.9
+        for col in range(grid_cols):
+            lx = (col - 2) * 0.48
+            sit_grid_frames.append(_draw_miku_frame(frame_size, sitting=True, look_x=lx, look_y=ly))
+    add_anim(
+        "track_mouse_sit",
+        sit_grid_frames,
+        fps=24,
+        loop=False,
+        extra={"grid_cols": grid_cols, "grid_rows": grid_rows},
+    )
 
     (sprites_dir / "animations.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 

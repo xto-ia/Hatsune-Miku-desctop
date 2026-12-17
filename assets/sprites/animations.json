@@ -94,6 +94,18 @@
       "loop": false,
       "grid_cols": 5,
       "grid_rows": 3
+    },
+    "track_mouse_sit": {
+      "file": "track_mouse_sit.png",
+      "frames": 15,
+      "fps": 24,
+      "loop": false,
+      "grid_cols": 5,
+      "grid_rows": 3
     }
-  }
+  },
+  "sit_head_anchor": [
+    0.5,
+    0.34
+  ]
 }

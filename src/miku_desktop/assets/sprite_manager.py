@@ -38,6 +38,7 @@ class SpriteManager:
         self.display_width = 160
         self.display_height = 160
         self.head_anchor: tuple[float, float] = (0.5, 0.30)
+        self.sit_head_anchor: tuple[float, float] = (0.5, 0.36)
         self.sit_hips_ratio: float = 1.0
         self._meta: dict[str, AnimationMeta] = {}
 
@@ -62,6 +63,9 @@ class SpriteManager:
         anchor = data.get("head_anchor", [0.5, 0.30])
         if isinstance(anchor, list) and len(anchor) == 2:
             self.head_anchor = (float(anchor[0]), float(anchor[1]))
+        sit_anchor = data.get("sit_head_anchor", [0.5, 0.36])
+        if isinstance(sit_anchor, list) and len(sit_anchor) == 2:
+            self.sit_head_anchor = (float(sit_anchor[0]), float(sit_anchor[1]))
 
         for name, entry in data.get("animations", {}).items():
             self._meta[name] = AnimationMeta(
