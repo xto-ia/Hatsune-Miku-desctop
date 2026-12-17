@@ -1,0 +1,354 @@
+"""Frameless transparent desktop avatar window with adaptive FPS, drag/throw, and no RMB menu."""
+
+from __future__ import annotations
+
+import time
+
+from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtGui import QContextMenuEvent, QCursor, QMouseEvent, QPainter, QPaintEvent
+from PySide6.QtWidgets import QWidget
+
+from miku_desktop.assets.sprite_manager import SpriteManager
+from miku_desktop.audio.sound_manager import SoundManager
+from miku_desktop.config import AppConfig
+from miku_desktop.core.fsm import MikuFSM, MikuState
+from miku_desktop.core.geometry import Point, Rect, WindowSnapshot
+from miku_desktop.core.physics import DragVelocityTracker
+from miku_desktop.win32.types import WindowProvider
+from miku_desktop.win32.zorder import ZOrderManager
+
+
+class AvatarWindow(QWidget):
+    """Transparent always-on-top / Z-order-aware widget rendering Hatsune Miku."""
+
+    ACTIVE_TICK_MS = 33       # ~30 FPS for smooth anime/MMD motion with low CPU
+    FULLSCREEN_POLL_MS = 350  # lightweight check when hidden in fullscreen
+    WINDOW_SCAN_INTERVAL = 0.15
+    DRAG_THRESHOLD_PX = 6
+
+    def __init__(
+        self,
+        config: AppConfig,
+        sprite_manager: SpriteManager,
+        sound_manager: SoundManager,
+        window_provider: WindowProvider,
+        zorder_manager: ZOrderManager,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._config = config
+        self._sprites = sprite_manager
+        self._audio = sound_manager
+        self._win_provider = window_provider
+        self._zorder = zorder_manager
+
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowStaysOnTopHint
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
+
+        w, h = self._sprites.scaled_size()
+        self.resize(w, h)
+
+        work_area = self._win_provider.get_work_area()
+        start_x = float(config.last_x) if config.last_x is not None else float(work_area.right - w - 120)
+        start_y = float(config.last_y) if config.last_y is not None else float(work_area.bottom - h)
+        start_x = max(float(work_area.left), min(float(work_area.right - w), start_x))
+        start_y = max(float(work_area.top), min(float(work_area.bottom - h), start_y))
+
+        self.fsm = MikuFSM(
+            x=start_x,
+            y=start_y,
+            miku_width=w,
+            miku_height=h,
+            sit_only_mode=config.sit_only_mode,
+        )
+        self.move(int(round(self.fsm.x)), int(round(self.fsm.y)))
+
+        # Animation playback state
+        self._anim_frame_idx = 0
+        self._anim_accum = 0.0
+        self._current_pixmap = self._sprites.get_frame(self.fsm.state.value, 0)
+
+        # Pointer drag/click tracking
+        self._lmb_pressed = False
+        self._is_dragging = False
+        self._press_global_pos = QPoint()
+        self._drag_offset = QPoint()
+        self._vel_tracker = DragVelocityTracker()
+
+        # Cached desktop windows to avoid scanning every frame
+        self._cached_windows: list[WindowSnapshot] = []
+        self._last_window_scan = 0.0
+        self._last_tick_time = time.perf_counter()
+        self._last_painted_pos = (int(round(self.fsm.x)), int(round(self.fsm.y)))
+        self._last_painted_key: tuple[str, int, bool] | None = None
+
+        # Main render/logic timer (stopped completely when hidden)
+        self._tick_timer = QTimer(self)
+        self._tick_timer.setTimerType(Qt.TimerType.CoarseTimer)
+        self._tick_timer.timeout.connect(self._on_tick)
+
+        # Lightweight fullscreen monitor timer (only active while enabled)
+        self._fs_timer = QTimer(self)
+        self._fs_timer.setTimerType(Qt.TimerType.VeryCoarseTimer)
+        self._fs_timer.timeout.connect(self._check_fullscreen)
+
+    @property
+    def tick_timer(self) -> QTimer:
+        return self._tick_timer
+
+    def _own_hwnds(self) -> set[int]:
+        try:
+            return {int(self.winId())}
+        except Exception:
+            return set()
+
+    def start(self) -> None:
+        if self._config.enabled:
+            self.show()
+            self._last_tick_time = time.perf_counter()
+            self._tick_timer.start(self.ACTIVE_TICK_MS)
+            self._fs_timer.start(self.FULLSCREEN_POLL_MS)
+            self._sync_zorder(force=True)
+        else:
+            self.stop_and_hide()
+
+    def stop_and_hide(self) -> None:
+        self._tick_timer.stop()
+        self._fs_timer.stop()
+        self.hide()
+
+    def apply_config(self, cfg: AppConfig) -> None:
+        """Apply updated settings immediately (scale, volume, mute, sit_only, enabled)."""
+        self._config = cfg
+        self._sprites.set_scale(cfg.scale)
+        self._audio.set_volume(cfg.volume)
+        self._audio.set_muted(cfg.muted)
+        self.fsm.set_sit_only_mode(cfg.sit_only_mode)
+
+        w, h = self._sprites.scaled_size()
+        if self.width() != w or self.height() != h:
+            work_area = self._win_provider.get_work_area()
+            self.fsm.set_size(w, h, work_area)
+            self.resize(w, h)
+            self.move(int(round(self.fsm.x)), int(round(self.fsm.y)))
+            self._last_painted_key = None
+
+        if cfg.enabled:
+            if not self.isVisible() and self.fsm.state != MikuState.HIDDEN_FULLSCREEN:
+                self.show()
+            if self.fsm.state != MikuState.HIDDEN_FULLSCREEN and not self._tick_timer.isActive():
+                self._last_tick_time = time.perf_counter()
+                self._tick_timer.start(self.ACTIVE_TICK_MS)
+            if not self._fs_timer.isActive():
+                self._fs_timer.start(self.FULLSCREEN_POLL_MS)
+            self._sync_zorder(force=True)
+            self.update()
+        else:
+            self.stop_and_hide()
+
+    def notify_window_event(self, hwnd: int, force_zorder: bool = False) -> None:
+        """Called by WinEventHookManager when a window moves/activates/closes."""
+        if not self._config.enabled:
+            return
+        if self.fsm.target_window_hwnd == hwnd or force_zorder:
+            self._last_window_scan = 0.0
+            if force_zorder and self.fsm.state == MikuState.SIT_WINDOW:
+                self._sync_zorder(force=True)
+
+    def _sync_zorder(self, force: bool = False) -> None:
+        try:
+            hwnd = int(self.winId())
+        except Exception:
+            return
+        self._zorder.sync(
+            miku_hwnd=hwnd,
+            needs_topmost=self.fsm.needs_topmost,
+            target_hwnd=self.fsm.target_window_hwnd,
+            force=force,
+        )
+
+    def _check_fullscreen(self) -> None:
+        if not self._config.enabled:
+            return
+        is_fs = self._win_provider.is_fullscreen_app_active(exclude_hwnds=self._own_hwnds())
+        work_area = self._win_provider.get_work_area()
+        ev = self.fsm.on_fullscreen_changed(is_fs, work_area)
+        if not ev.state_changed:
+            return
+        if self.fsm.state == MikuState.HIDDEN_FULLSCREEN:
+            self._tick_timer.stop()
+            self.hide()
+        else:
+            self.move(int(round(self.fsm.x)), int(round(self.fsm.y)))
+            self.show()
+            self._last_tick_time = time.perf_counter()
+            self._tick_timer.start(self.ACTIVE_TICK_MS)
+            self._sync_zorder(force=True)
+
+    def _get_windows_for_tick(self, now: float) -> list[WindowSnapshot]:
+        # Fast path: when sitting on a window, only query that single HWND
+        if self.fsm.target_window_hwnd is not None and self.fsm.state in (
+            MikuState.SIT_WINDOW,
+            MikuState.TRACK_MOUSE,
+            MikuState.GREET,
+        ):
+            snap = self._win_provider.get_window_snapshot(self.fsm.target_window_hwnd)
+            return [snap] if snap is not None else []
+
+        if (now - self._last_window_scan) >= self.WINDOW_SCAN_INTERVAL:
+            self._cached_windows = self._win_provider.list_visible_windows(exclude_hwnds=self._own_hwnds())
+            self._last_window_scan = now
+        return self._cached_windows
+
+    def _on_tick(self) -> None:
+        if not self._config.enabled or self.fsm.state == MikuState.HIDDEN_FULLSCREEN:
+            self._tick_timer.stop()
+            return
+
+        now = time.perf_counter()
+        dt = min(0.1, max(0.001, now - self._last_tick_time))
+        self._last_tick_time = now
+
+        work_area = self._win_provider.get_work_area()
+        windows = self._get_windows_for_tick(now)
+
+        qpos = QCursor.pos()
+        cursor_pt = Point(float(qpos.x()), float(qpos.y()))
+
+        events = self.fsm.update(
+            dt=dt,
+            work_area=work_area,
+            windows=windows,
+            cursor_pos=cursor_pt,
+            head_anchor=self._sprites.head_anchor,
+        )
+
+        for snd in events.sounds:
+            self._audio.play(snd)
+
+        if events.state_changed:
+            self._anim_frame_idx = 0
+            self._anim_accum = 0.0
+
+        if events.zorder_changed:
+            self._sync_zorder(force=True)
+
+        # Advance animation frame
+        anim_name = self.fsm.state.value
+        if self.fsm.state == MikuState.TRACK_MOUSE:
+            frame_idx = self.fsm.mouse_tracker.frame_index
+            flip_x = False
+        else:
+            meta = self._sprites.get_meta(anim_name)
+            fps = meta.fps if meta else 16
+            frame_count = meta.frame_count if meta else 1
+            loop = meta.loop if meta else True
+            self._anim_accum += dt
+            step = 1.0 / max(1, fps)
+            while self._anim_accum >= step:
+                self._anim_accum -= step
+                if loop:
+                    self._anim_frame_idx = (self._anim_frame_idx + 1) % frame_count
+                else:
+                    self._anim_frame_idx = min(frame_count - 1, self._anim_frame_idx + 1)
+            frame_idx = self._anim_frame_idx
+            flip_x = self.fsm.state == MikuState.WALK and not self.fsm.facing_right
+
+        # Update window position only when moved
+        nx, ny = int(round(self.fsm.x)), int(round(self.fsm.y))
+        if (nx, ny) != self._last_painted_pos:
+            self.move(nx, ny)
+            self._last_painted_pos = (nx, ny)
+
+        # Repaint only when frame actually changed (saves CPU in static/slow states)
+        frame_key = (anim_name, frame_idx, flip_x)
+        if frame_key != self._last_painted_key:
+            self._current_pixmap = self._sprites.get_frame(anim_name, frame_idx, flip_x=flip_x)
+            self._last_painted_key = frame_key
+            self.update()
+
+    # --- Mouse interaction (LMB click = greet, LMB drag = grab/throw, RMB = ignored) ---
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._lmb_pressed = True
+            self._is_dragging = False
+            gpos = event.globalPosition().toPoint()
+            self._press_global_pos = gpos
+            self._drag_offset = gpos - self.pos()
+            self._vel_tracker.clear()
+            self._vel_tracker.add_sample(float(self.x()), float(self.y()), time.perf_counter())
+            event.accept()
+            return
+        # Explicitly ignore right-click and other buttons (no context menu on Miku)
+        event.ignore()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if not self._lmb_pressed:
+            return
+        gpos = event.globalPosition().toPoint()
+        if not self._is_dragging:
+            delta = gpos - self._press_global_pos
+            if abs(delta.x()) + abs(delta.y()) >= self.DRAG_THRESHOLD_PX:
+                self._is_dragging = True
+                ev = self.fsm.on_drag_start()
+                for snd in ev.sounds:
+                    self._audio.play(snd)
+                if ev.zorder_changed:
+                    self._sync_zorder(force=True)
+                self._anim_frame_idx = 0
+                self._last_painted_key = None
+
+        if self._is_dragging:
+            new_pos = gpos - self._drag_offset
+            self.fsm.on_drag_move(float(new_pos.x()), float(new_pos.y()))
+            self.move(new_pos)
+            self._last_painted_pos = (new_pos.x(), new_pos.y())
+            self._vel_tracker.add_sample(float(new_pos.x()), float(new_pos.y()), time.perf_counter())
+        event.accept()
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() != Qt.MouseButton.LeftButton or not self._lmb_pressed:
+            event.ignore()
+            return
+
+        self._lmb_pressed = False
+        if self._is_dragging:
+            self._is_dragging = False
+            vx, vy = self._vel_tracker.compute_velocity()
+            work_area = self._win_provider.get_work_area()
+            windows = self._win_provider.list_visible_windows(exclude_hwnds=self._own_hwnds())
+            self._cached_windows = windows
+            self._last_window_scan = time.perf_counter()
+            ev = self.fsm.on_drag_release(vx, vy, work_area, windows)
+            for snd in ev.sounds:
+                self._audio.play(snd)
+            if ev.zorder_changed:
+                self._sync_zorder(force=True)
+            self._anim_frame_idx = 0
+            self._last_painted_key = None
+        else:
+            ev = self.fsm.on_click()
+            for snd in ev.sounds:
+                self._audio.play(snd)
+            self._anim_frame_idx = 0
+            self._last_painted_key = None
+        event.accept()
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        """No context menu on Miku by design."""
+        event.ignore()
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        if self._current_pixmap is None or self._current_pixmap.isNull():
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        painter.drawPixmap(0, 0, self._current_pixmap)
+        painter.end()
