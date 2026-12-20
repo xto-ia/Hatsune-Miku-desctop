@@ -184,6 +184,8 @@ class PhysicsBody:
         windows: list[WindowSnapshot] | None = None,
         ignore_hwnd: int | None = None,
         sit_hips_ratio: float = 1.0,
+        left_overhang: float = 0.0,
+        right_overhang: float = 0.0,
     ) -> StepResult:
         """Advance physics by dt seconds; detect bounces and landings."""
         if dt <= 0:
@@ -200,9 +202,9 @@ class PhysicsBody:
         self.x += self.vx * dt
         self.y += self.vy * dt
 
-        # Soft bounce off left/right screen edges
-        min_x = float(work_area.left)
-        max_x = float(work_area.right - miku_width)
+        # Soft bounce off left/right screen edges (with optional narrow-zone overhang)
+        min_x = float(work_area.left) - max(0.0, left_overhang)
+        max_x = float(work_area.right - miku_width) + max(0.0, right_overhang)
         if self.x < min_x:
             self.x = min_x
             self.vx = abs(self.vx) * self.cfg.bounce_restitution

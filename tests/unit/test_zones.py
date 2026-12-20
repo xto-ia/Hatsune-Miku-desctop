@@ -116,3 +116,23 @@ def test_fsm_stays_on_center_window_until_falling_then_returns(work_area: Rect) 
     assert fsm.target_window_hwnd is None
     assert fsm._center_return_timer is not None
     assert 5.0 <= fsm._center_return_timer <= 15.0
+
+
+def test_narrow_5_percent_zone_allows_walking_and_dropping_inside(work_area: Rect) -> None:
+    # 5% of 1920 = 96px, narrower than miku_width=200
+    zones = ZoneSettings(full_screen=False, left_enabled=False, right_enabled=True, left_pct=5, right_pct=5)
+
+    # 1. Autonomous return to 5% right zone
+    fsm = MikuFSM(x=1500.0, y=work_area.bottom - 200, miku_width=200, miku_height=200, zones=zones, rng=random.Random(3))
+    for _ in range(300):
+        fsm.update(0.1, work_area, [])
+    assert is_x_in_allowed_zone(fsm.x, 200, work_area, zones) is True
+
+    # 2. Drag and drop into 5% right zone (physics falls & lands inside the 5% zone)
+    fsm2 = MikuFSM(x=1000.0, y=500.0, miku_width=200, miku_height=200, zones=zones, rng=random.Random(4))
+    fsm2.on_drag_start()
+    fsm2.on_drag_move(1772.0, 500.0)  # center = 1872, right in the middle of [1824, 1920]
+    fsm2.on_drag_release(0.0, 0.0, work_area, [])
+    for _ in range(80):
+        fsm2.update(0.05, work_area, [])
+    assert is_x_in_allowed_zone(fsm2.x, 200, work_area, zones) is True

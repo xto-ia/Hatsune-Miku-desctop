@@ -1,19 +1,95 @@
-"""Interactive semi-transparent red full-height overlay rectangles for screen zoning."""
+"""Interactive semi-transparent blue gingham full-height overlay bands for screen zoning."""
 
 from __future__ import annotations
 
 from dataclasses import replace
 
 from PySide6.QtCore import QObject, QRect, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QMouseEvent, QPainter, QPaintEvent, QPen
+from PySide6.QtGui import QBrush, QColor, QFont, QMouseEvent, QPainter, QPaintEvent, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
 from miku_desktop.config import AppConfig, MIN_ZONE_PCT
 from miku_desktop.ui.settings_dialog import load_ui_font_family
 
 
+def _lerp_color(c1: tuple[int, int, int, int], c2: tuple[int, int, int, int], t: float) -> QColor:
+    """Linearly interpolate between two RGBA tuples for t in [0, 1]."""
+    t = max(0.0, min(1.0, float(t)))
+    return QColor(
+        int(round(c1[0] + (c2[0] - c1[0]) * t)),
+        int(round(c1[1] + (c2[1] - c1[1]) * t)),
+        int(round(c1[2] + (c2[2] - c1[2]) * t)),
+        int(round(c1[3] + (c2[3] - c1[3]) * t)),
+    )
+
+
+def _zone_palette_for_pct(pct: int) -> tuple[QColor, QColor, QColor]:
+    """Return (medium_stripe, intersection, border) colors for a zone width percentage.
+
+    At 25%, returns the exact baseline pastel blue.
+    Below 25% (closer to screen edge), shifts subtly deeper/cooler blue.
+    From 25% to 50%, transitions cleanly through pastel lavender (at 37.5%) to pastel pink (at 50%+).
+    """
+    # Exact baseline at 25%
+    base_med = (135, 198, 255, 78)
+    base_int = (86, 166, 246, 112)
+    base_bdr = (44, 114, 212, 240)
+
+    if pct >= 25:
+        # Clean 3-stop gradient: pastel blue (25%) -> pastel lavender (37.5%) -> pastel pink (50%+)
+        lav_med = (196, 174, 255, 78)
+        lav_int = (158, 128, 248, 112)
+        lav_bdr = (128, 86, 218, 240)
+
+        pink_med = (255, 168, 212, 78)
+        pink_int = (246, 122, 184, 112)
+        pink_bdr = (218, 76, 148, 240)
+
+        t = max(0.0, min(1.0, (pct - 25) / 25.0))
+        if t <= 0.5:
+            local_t = t * 2.0
+            return (
+                _lerp_color(base_med, lav_med, local_t),
+                _lerp_color(base_int, lav_int, local_t),
+                _lerp_color(base_bdr, lav_bdr, local_t),
+            )
+        local_t = (t - 0.5) * 2.0
+        return (
+            _lerp_color(lav_med, pink_med, local_t),
+            _lerp_color(lav_int, pink_int, local_t),
+            _lerp_color(lav_bdr, pink_bdr, local_t),
+        )
+
+    # Below 25%: subtly cooler/richer blue toward the screen edge
+    deep_med = (96, 168, 252, 82)
+    deep_int = (52, 128, 235, 118)
+    deep_bdr = (26, 86, 192, 245)
+    t = max(0.0, min(1.0, (25 - pct) / 20.0))
+    return (
+        _lerp_color(base_med, deep_med, t),
+        _lerp_color(base_int, deep_int, t),
+        _lerp_color(base_bdr, deep_bdr, t),
+    )
+
+
+def _build_gingham_tile(med: QColor, inter: QColor, cell: int = 24) -> QPixmap:
+    """Create a seamless 2x2 semi-transparent white + tinted gingham pattern tile."""
+    pm = QPixmap(cell * 2, cell * 2)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    # Soft semi-transparent white base across the whole zone
+    p.fillRect(0, 0, cell * 2, cell * 2, QColor(255, 255, 255, 58))
+    # Medium gingham stripes
+    p.fillRect(cell, 0, cell, cell, med)
+    p.fillRect(0, cell, cell, cell, med)
+    # Intersection cell
+    p.fillRect(cell, cell, cell, cell, inter)
+    p.end()
+    return pm
+
+
 class ZoneBandWidget(QWidget):
-    """Full-height semi-transparent red rectangle whose inner edge can be dragged horizontally."""
+    """Full-height semi-transparent gingham rectangle whose inner edge can be dragged."""
 
     pct_changed = Signal(str, int)  # (side: 'left'|'right', new_pct)
 
@@ -25,6 +101,10 @@ class ZoneBandWidget(QWidget):
         self._pct = 25
         self._screen_rect = QRect(0, 0, 1920, 1080)
         self._dragging_edge = False
+        self._brush_pct: int | None = None
+        self._gingham_brush = QBrush()
+        self._border_color = QColor(44, 114, 212, 240)
+        self._refresh_palette()
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -34,9 +114,18 @@ class ZoneBandWidget(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setMouseTracking(True)
 
+    def _refresh_palette(self) -> None:
+        if self._brush_pct == self._pct:
+            return
+        med, inter, border = _zone_palette_for_pct(self._pct)
+        self._gingham_brush = QBrush(_build_gingham_tile(med, inter, 24))
+        self._border_color = border
+        self._brush_pct = self._pct
+
     def update_geometry(self, screen_rect: QRect, pct: int) -> None:
         self._screen_rect = screen_rect
         self._pct = max(MIN_ZONE_PCT, min(100, int(pct)))
+        self._refresh_palette()
         w = max(24, int(round(screen_rect.width() * (self._pct / 100.0))))
         h = screen_rect.height()
         if self.side == "left":
@@ -92,11 +181,11 @@ class ZoneBandWidget(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-        # Semi-transparent red fill
-        painter.fillRect(self.rect(), QColor(220, 42, 64, 78))
+        # Semi-transparent dynamic gingham pattern fill
+        painter.fillRect(self.rect(), self._gingham_brush)
 
-        # Crisp draggable inner border line
-        pen = QPen(QColor(255, 76, 98, 235), 4)
+        # Crisp draggable inner border line matching current zone tint
+        pen = QPen(self._border_color, 4)
         painter.setPen(pen)
         if self.side == "left":
             x = self.width() - 2

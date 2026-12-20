@@ -14,7 +14,7 @@ from miku_desktop.config import AppConfig
 from miku_desktop.core.fsm import MikuFSM, MikuState
 from miku_desktop.core.geometry import Point, Rect, WindowSnapshot
 from miku_desktop.core.physics import DragVelocityTracker, GrabPendulum
-from miku_desktop.core.zones import ZoneSettings
+from miku_desktop.core.zones import ZoneSettings, get_edge_overhangs
 from miku_desktop.win32.types import WindowProvider
 from miku_desktop.win32.zorder import ZOrderManager
 
@@ -58,9 +58,17 @@ class AvatarWindow(QWidget):
         self.resize(w, h)
 
         work_area = self._win_provider.get_work_area()
+        zones = ZoneSettings(
+            full_screen=config.zone_full_screen,
+            left_enabled=config.zone_left_enabled,
+            right_enabled=config.zone_right_enabled,
+            left_pct=config.zone_left_pct,
+            right_pct=config.zone_right_pct,
+        )
+        left_oh, right_oh = get_edge_overhangs(work_area, w, zones)
         start_x = float(config.last_x) if config.last_x is not None else float(work_area.right - w - 120)
         start_y = float(config.last_y) if config.last_y is not None else float(work_area.bottom - h)
-        start_x = max(float(work_area.left), min(float(work_area.right - w), start_x))
+        start_x = max(float(work_area.left) - left_oh, min(float(work_area.right - w) + right_oh, start_x))
         start_y = max(float(work_area.top), min(float(work_area.bottom - h), start_y))
 
         self.fsm = MikuFSM(
@@ -70,13 +78,7 @@ class AvatarWindow(QWidget):
             miku_height=h,
             sit_only_mode=config.sit_only_mode,
             sit_hips_ratio=self._sprites.sit_hips_ratio,
-            zones=ZoneSettings(
-                full_screen=config.zone_full_screen,
-                left_enabled=config.zone_left_enabled,
-                right_enabled=config.zone_right_enabled,
-                left_pct=config.zone_left_pct,
-                right_pct=config.zone_right_pct,
-            ),
+            zones=zones,
         )
         self.move(int(round(self.fsm.x)), int(round(self.fsm.y)))
 

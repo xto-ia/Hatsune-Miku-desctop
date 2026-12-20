@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QCloseEvent,
     QColor,
@@ -911,6 +911,12 @@ class SettingsDialog(QDialog):
             mv.start()
         self.blinkie_marquee.start()
         super().showEvent(event)
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.WindowStateChange and self.isMinimized():
+            if self.zone_edit_button.isChecked():
+                self.zone_edit_button.setChecked(False)
+        super().changeEvent(event)
 
     def hideEvent(self, event: QHideEvent) -> None:
         for mv in self._movies:

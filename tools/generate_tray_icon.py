@@ -1,61 +1,60 @@
-"""Generate a crisp minimalist '39' system tray icon in Miku teal (#39C5BB)."""
+"""Generate a crisp pixel-art Windows 95 '39' system tray icon."""
 
 from __future__ import annotations
 
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
-MIKU_TEAL = (57, 197, 187, 255)      # #39C5BB
-DARK_BG = (18, 18, 22, 255)          # #121216
-BORDER_COLOR = (57, 197, 187, 180)   # subtle teal outline
+# 16x16 authentic Windows 95 pixel-art mini-window with bold '39'
+# Palette keys:
+#   K = espresso-black outline / text (#2B211C)
+#   W = Win95 highlight (#F7F4EE)
+#   G = Win95 warm light gray surface (#D4D0C8)
+#   S = Win95 bevel shadow (#8A8178)
+#   T = dark Miku teal titlebar (#265D66)
+#   M = bright Miku teal accent (#39C5BB)
+#   P = pastel pink close-pixel accent (#F49AC2)
+ICON_GRID_16 = [
+    "KKKKKKKKKKKKKKKK",
+    "KWWWWWWWWWWWWWSK",
+    "KWTTTTTTMMMMMPSk".replace("k", "K"),
+    "KWTTTTTTMMMMMPSk".replace("k", "K"),
+    "KWWWWWWWWWWWWWSK",
+    "KWGGGGGGGGGGGGSK",
+    "KWGKKKKGGKKKKGSK",
+    "KWGGGGKGGKGGKGSK",
+    "KWGGKKKGGKKKKGSK",
+    "KWGGGGKGGGGGKGSK",
+    "KWGKKKKGGKKKKGSK",
+    "KWGGGGGGGGGGGGSK",
+    "KWGGMMMMMMMMGGSK",
+    "KWGGGGGGGGGGGGSK",
+    "KSSSSSSSSSSSSSSK",
+    "KKKKKKKKKKKKKKKK",
+]
 
-
-def _load_bold_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    candidates = [
-        "C:/Windows/Fonts/segoeuib.ttf",
-        "C:/Windows/Fonts/arialbd.ttf",
-        "C:/Windows/Fonts/calibrib.ttf",
-        "DejaVuSans-Bold.ttf",
-    ]
-    for path in candidates:
-        try:
-            return ImageFont.truetype(path, size=size)
-        except OSError:
-            continue
-    return ImageFont.load_default()
+PALETTE: dict[str, tuple[int, int, int, int]] = {
+    "K": (43, 33, 28, 255),      # #2B211C
+    "W": (247, 244, 238, 255),   # #F7F4EE
+    "G": (212, 208, 200, 255),   # #D4D0C8
+    "S": (138, 129, 120, 255),   # #8A8178
+    "T": (38, 93, 102, 255),     # #265D66
+    "M": (57, 197, 187, 255),    # #39C5BB
+    "P": (244, 154, 194, 255),   # #F49AC2
+}
 
 
 def generate_tray_icon(output_path: Path, size: int = 256) -> Path:
-    """Create a high-res rounded dark icon with bold '39' text."""
+    """Create a razor-sharp pixel-art Windows 95 '39' icon upscaled with NEAREST."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Render at 2x for smooth anti-aliasing
-    scale = 2
-    s = size * scale
-    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
+    base = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    px = base.load()
+    for y, row in enumerate(ICON_GRID_16):
+        for x, ch in enumerate(row):
+            px[x, y] = PALETTE[ch]
 
-    pad = int(s * 0.06)
-    radius = int(s * 0.24)
-    draw.rounded_rectangle(
-        [pad, pad, s - pad, s - pad],
-        radius=radius,
-        fill=DARK_BG,
-        outline=BORDER_COLOR,
-        width=max(4, int(s * 0.035)),
-    )
-
-    font = _load_bold_font(int(s * 0.54))
-    text = "39"
-    bbox = draw.textbbox((0, 0), text, font=font)
-    tw = bbox[2] - bbox[0]
-    th = bbox[3] - bbox[1]
-    tx = (s - tw) / 2 - bbox[0]
-    ty = (s - th) / 2 - bbox[1] - int(s * 0.02)
-
-    draw.text((tx, ty), text, font=font, fill=MIKU_TEAL)
-
-    final_img = img.resize((size, size), Image.Resampling.LANCZOS)
+    final_img = base.resize((size, size), Image.Resampling.NEAREST)
     final_img.save(output_path, format="PNG")
     return output_path
 
@@ -64,7 +63,7 @@ def main() -> None:
     root = Path(__file__).resolve().parents[1]
     out = root / "assets" / "icons" / "tray_39.png"
     generate_tray_icon(out)
-    print(f"Generated tray icon: {out}")
+    print(f"Generated pixel-art Win95 tray icon: {out}")
 
 
 if __name__ == "__main__":

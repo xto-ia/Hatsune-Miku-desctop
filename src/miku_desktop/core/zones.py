@@ -53,6 +53,37 @@ def is_x_in_allowed_zone(
     return False
 
 
+def get_edge_overhangs(
+    work_area: Rect,
+    miku_width: int,
+    zones: ZoneSettings,
+) -> tuple[float, float]:
+    """Return (left_overhang, right_overhang) in pixels for narrow edge zones (< miku_width).
+
+    Allows Miku's transparent sprite margins to extend slightly past the screen edge so her
+    body center can walk into and be seated inside narrow zones (down to 5%).
+    """
+    if zones.full_screen or miku_width <= 0:
+        return (0.0, 0.0)
+
+    width = float(work_area.width)
+    max_oh = miku_width * 0.42
+    left_oh = 0.0
+    right_oh = 0.0
+
+    if zones.left_enabled:
+        left_w = width * (zones.left_pct / 100.0)
+        if left_w < miku_width:
+            left_oh = min(max_oh, (miku_width - left_w) / 2.0 + 4.0)
+
+    if zones.right_enabled:
+        right_w = width * (zones.right_pct / 100.0)
+        if right_w < miku_width:
+            right_oh = min(max_oh, (miku_width - right_w) / 2.0 + 4.0)
+
+    return (left_oh, right_oh)
+
+
 def get_walk_bounds_for_x(
     miku_x: float,
     miku_width: int,
@@ -60,8 +91,9 @@ def get_walk_bounds_for_x(
     zones: ZoneSettings,
 ) -> tuple[float, float]:
     """Return [min_left_x, max_left_x] walk bounds for the zone containing Miku (or nearest zone)."""
-    screen_min = float(work_area.left)
-    screen_max = float(max(work_area.left, work_area.right - miku_width))
+    left_oh, right_oh = get_edge_overhangs(work_area, miku_width, zones)
+    screen_min = float(work_area.left) - left_oh
+    screen_max = float(max(work_area.left, work_area.right - miku_width)) + right_oh
     if zones.full_screen:
         return (screen_min, screen_max)
 
@@ -82,7 +114,7 @@ def get_walk_bounds_for_x(
     min_x = max(screen_min, lo)
     max_x = min(screen_max, hi - miku_width)
     if max_x < min_x:
-        # Zone is narrower than Miku's sprite -> center her inside the zone
+        # Zone is narrower than Miku's sprite -> center her body inside the zone
         mid = max(screen_min, min(screen_max, (lo + hi) / 2.0 - miku_width / 2.0))
         return (mid, mid)
     return (min_x, max_x)
@@ -98,8 +130,9 @@ def nearest_zone_target_x(
     if is_x_in_allowed_zone(miku_x, miku_width, work_area, zones):
         return miku_x
 
-    screen_min = float(work_area.left)
-    screen_max = float(max(work_area.left, work_area.right - miku_width))
+    left_oh, right_oh = get_edge_overhangs(work_area, miku_width, zones)
+    screen_min = float(work_area.left) - left_oh
+    screen_max = float(max(work_area.left, work_area.right - miku_width)) + right_oh
     cx = miku_x + miku_width / 2.0
 
     best_target = miku_x

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import sys
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from miku_desktop.assets.sprite_manager import SpriteManager
@@ -135,6 +136,12 @@ def main() -> int:
         save_config(cur, cfg_path)
         app.quit()
 
+    def on_app_state_changed(app_state: Qt.ApplicationState) -> None:
+        if app_state != Qt.ApplicationState.ApplicationActive:
+            if settings_dialog.zone_edit_button.isChecked():
+                settings_dialog.zone_edit_button.setChecked(False)
+
+    app.applicationStateChanged.connect(on_app_state_changed)
     settings_dialog.config_changed.connect(apply_and_save)
     settings_dialog.zone_edit_toggled.connect(zone_overlay.set_editing)
     zone_overlay.config_changed.connect(apply_and_save)

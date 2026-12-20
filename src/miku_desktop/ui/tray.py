@@ -42,17 +42,27 @@ QMenu::separator {{
 
 
 def _build_fallback_39_icon() -> QIcon:
-    """Programmatic '39' icon fallback if assets/icons/tray_39.png is missing."""
+    """Programmatic pixel-art Windows 95 '39' icon fallback if assets/icons/tray_39.png is missing."""
     pm = QPixmap(64, 64)
     pm.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pm)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setBrush(QColor("#121216"))
-    painter.setPen(QColor("#39C5BB"))
-    painter.drawRoundedRect(3, 3, 58, 58, 14, 14)
-    font = QFont("Segoe UI", 26, QFont.Weight.Bold)
+    painter.setPen(Qt.PenStyle.NoPen)
+    # Outer espresso-black frame + Win95 raised bevel
+    painter.fillRect(0, 0, 64, 64, QColor("#2B211C"))
+    painter.fillRect(4, 4, 56, 56, QColor("#D4D0C8"))
+    painter.fillRect(4, 4, 52, 4, QColor("#F7F4EE"))
+    painter.fillRect(4, 4, 4, 52, QColor("#F7F4EE"))
+    painter.fillRect(4, 56, 56, 4, QColor("#8A8178"))
+    painter.fillRect(56, 4, 4, 56, QColor("#8A8178"))
+    # Miku-teal title bar
+    painter.fillRect(8, 8, 24, 8, QColor("#265D66"))
+    painter.fillRect(32, 8, 20, 8, QColor("#39C5BB"))
+    painter.fillRect(52, 8, 4, 8, QColor("#F49AC2"))
+    # Bold '39'
+    painter.setPen(QColor("#2B211C"))
+    font = QFont(load_ui_font_family(), 22, QFont.Weight.Bold)
     painter.setFont(font)
-    painter.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "39")
+    painter.drawText(pm.rect().adjusted(0, 12, 0, 0), Qt.AlignmentFlag.AlignCenter, "39")
     painter.end()
     return QIcon(pm)
 

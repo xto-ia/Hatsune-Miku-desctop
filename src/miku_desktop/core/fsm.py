@@ -20,6 +20,7 @@ from miku_desktop.core.mouse_tracker import MouseLookTracker
 from miku_desktop.core.physics import PhysicsBody
 from miku_desktop.core.zones import (
     ZoneSettings,
+    get_edge_overhangs,
     get_walk_bounds_for_x,
     is_x_in_allowed_zone,
     nearest_zone_target_x,
@@ -174,7 +175,11 @@ class MikuFSM:
         self.miku_width = width
         self.miku_height = height
         self.body.y = min(old_bottom - height, float(work_area.bottom - height))
-        self.body.x = max(float(work_area.left), min(float(work_area.right - width), self.body.x))
+        left_oh, right_oh = get_edge_overhangs(work_area, width, self.zones)
+        self.body.x = max(
+            float(work_area.left) - left_oh,
+            min(float(work_area.right - width) + right_oh, self.body.x),
+        )
 
     def set_zones(self, zones: ZoneSettings) -> None:
         self.zones = zones
@@ -569,6 +574,7 @@ class MikuFSM:
 
         # 2. Active physics fall
         if self.state == MikuState.FALL:
+            left_oh, right_oh = get_edge_overhangs(work_area, self.miku_width, self.zones)
             res = self.body.step(
                 dt,
                 self.miku_width,
@@ -577,6 +583,8 @@ class MikuFSM:
                 windows=windows,
                 ignore_hwnd=self._ignore_hwnd_until_land,
                 sit_hips_ratio=self.sit_hips_ratio,
+                left_overhang=left_oh,
+                right_overhang=right_oh,
             )
             if res.landed:
                 self._ignore_hwnd_until_land = None
