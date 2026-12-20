@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QFont, QMouseEvent, QPainter, QPaintEvent, QPe
 from PySide6.QtWidgets import QApplication, QWidget
 
 from miku_desktop.config import AppConfig, MIN_ZONE_PCT
+from miku_desktop.ui.settings_dialog import load_ui_font_family
 
 
 class ZoneBandWidget(QWidget):
@@ -103,9 +104,9 @@ class ZoneBandWidget(QWidget):
         else:
             painter.drawLine(2, 0, 2, self.height())
 
-        # Percentage badge in the vertical center
-        label = f"{'Ліва' if self.side == 'left' else 'Права'}: {self._pct}%"
-        font = QFont("Segoe UI", 11, QFont.Weight.DemiBold)
+        # Percentage badge in the vertical center (Win95 light style)
+        label = f"{'Left' if self.side == 'left' else 'Right'}: {self._pct}%"
+        font = QFont(load_ui_font_family(), 12, QFont.Weight.Bold)
         painter.setFont(font)
         fm = painter.fontMetrics()
         tw = fm.horizontalAdvance(label) + 20
@@ -114,9 +115,15 @@ class ZoneBandWidget(QWidget):
             bx = (self.width() - tw) // 2
             by = (self.height() - th) // 2
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(18, 18, 24, 210))
-            painter.drawRoundedRect(bx, by, tw, th, 8, 8)
-            painter.setPen(QColor(255, 110, 128))
+            painter.setBrush(QColor("#D4D0C8"))
+            painter.drawRect(bx, by, tw, th)
+            painter.setPen(QPen(QColor("#F7F4EE"), 2))
+            painter.drawLine(bx, by, bx + tw, by)
+            painter.drawLine(bx, by, bx, by + th)
+            painter.setPen(QPen(QColor("#4F453E"), 2))
+            painter.drawLine(bx, by + th, bx + tw, by + th)
+            painter.drawLine(bx + tw, by, bx + tw, by + th)
+            painter.setPen(QColor("#2B211C"))
             painter.drawText(QRect(bx, by, tw, th), Qt.AlignmentFlag.AlignCenter, label)
 
         painter.end()
@@ -181,6 +188,7 @@ class ZoneOverlayManager(QObject):
             volume=self._config.volume,
             muted=self._config.muted,
             sit_only_mode=self._config.sit_only_mode,
+            autostart=self._config.autostart,
             zone_full_screen=False,  # AppConfig.__post_init__ auto-enables if overlapping!
             zone_left_enabled=self._config.zone_left_enabled,
             zone_right_enabled=self._config.zone_right_enabled,

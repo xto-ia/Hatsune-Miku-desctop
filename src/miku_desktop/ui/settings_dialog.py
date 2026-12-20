@@ -1,19 +1,33 @@
-"""Minimalist dark-themed settings dialog opened from the '39' system tray icon."""
+"""Windows 95-inspired frameless light settings dialog opened from the '39' system tray icon."""
 
 from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QCloseEvent, QHideEvent, QIcon
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QCloseEvent,
+    QColor,
+    QFontDatabase,
+    QHideEvent,
+    QIcon,
+    QMouseEvent,
+    QMovie,
+    QPainter,
+    QPaintEvent,
+    QPixmap,
+    QShowEvent,
+)
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QFrame,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QSpinBox,
     QVBoxLayout,
@@ -21,103 +35,453 @@ from PySide6.QtWidgets import (
 )
 
 from miku_desktop.config import AppConfig, DEFAULT_ZONE_PCT, MIN_ZONE_PCT
+from miku_desktop.paths import get_fonts_dir, get_ui_dir
 
-DARK_MINIMAL_QSS = """
-QDialog {
-    background-color: #121216;
-    color: #ECECF1;
-    font-family: "Segoe UI", sans-serif;
+_LOADED_FONT_FAMILY: str | None = None
+
+
+def load_ui_font_family(font_path: Path | None = None) -> str:
+    """Load the bundled retro UI font once and return its family name."""
+    global _LOADED_FONT_FAMILY
+    if _LOADED_FONT_FAMILY is not None:
+        return _LOADED_FONT_FAMILY
+
+    candidate = font_path or (get_fonts_dir() / "basiic.ttf")
+    if candidate.exists():
+        font_id = QFontDatabase.addApplicationFont(str(candidate))
+        if font_id >= 0:
+            families = QFontDatabase.applicationFontFamilies(font_id)
+            if families:
+                _LOADED_FONT_FAMILY = families[0]
+                return _LOADED_FONT_FAMILY
+
+    _LOADED_FONT_FAMILY = "MS Sans Serif"
+    return _LOADED_FONT_FAMILY
+
+
+def build_win95_light_qss(font_family: str) -> str:
+    """Build light Windows 95 QSS using the requested font and black-brown text."""
+    return f"""
+QDialog {{
+    background-color: #D4D0C8;
+    color: #2B211C;
+    font-family: "{font_family}", "MS Sans Serif", sans-serif;
+    font-size: 15px;
+}}
+QFrame#WindowOuterFrame {{
+    background-color: #D4D0C8;
+    border-top: 2px solid #F7F4EE;
+    border-left: 2px solid #F7F4EE;
+    border-right: 2px solid #4F453E;
+    border-bottom: 2px solid #4F453E;
+}}
+QWidget#TitleBar {{
+    background: qlineargradient(
+        x1: 0, y1: 0, x2: 1, y2: 0,
+        stop: 0 #265D66,
+        stop: 1 #4E9394
+    );
+    min-height: 28px;
+    max-height: 28px;
+}}
+QLabel#TitleBarText {{
+    color: #F7F4EE;
+    font-family: "{font_family}", "MS Sans Serif", sans-serif;
+    font-size: 15px;
+    font-weight: bold;
+    padding-left: 4px;
+}}
+QPushButton#TitleButton {{
+    background-color: #D4D0C8;
+    color: #2B211C;
+    font-family: "{font_family}", "MS Sans Serif", sans-serif;
+    font-size: 14px;
+    font-weight: bold;
+    min-width: 22px;
+    max-width: 22px;
+    min-height: 20px;
+    max-height: 20px;
+    padding: 0px;
+    border-top: 2px solid #F7F4EE;
+    border-left: 2px solid #F7F4EE;
+    border-right: 2px solid #4F453E;
+    border-bottom: 2px solid #4F453E;
+    border-radius: 0px;
+}}
+QPushButton#TitleButton:pressed {{
+    border-top: 2px solid #4F453E;
+    border-left: 2px solid #4F453E;
+    border-right: 2px solid #F7F4EE;
+    border-bottom: 2px solid #F7F4EE;
+}}
+QLabel {{
+    color: #2B211C;
+    font-family: "{font_family}", "MS Sans Serif", sans-serif;
+    font-size: 15px;
+}}
+QLabel#SubLabel {{
     font-size: 13px;
-}
-QLabel#TitleLabel {
-    font-size: 17px;
-    font-weight: 600;
-    color: #39C5BB;
-}
-QLabel#SubLabel {
-    font-size: 11px;
-    color: #8E8E9E;
-}
-QLabel#ValueLabel {
-    color: #39C5BB;
-    font-weight: 600;
-    min-width: 42px;
-}
-QFrame#Card {
-    background-color: #1B1B22;
-    border: 1px solid #2A2A35;
-    border-radius: 10px;
-}
-QCheckBox {
-    spacing: 10px;
-    color: #ECECF1;
+    color: #5E4F46;
+}}
+QLabel#ValueLabel {{
+    color: #2B211C;
+    font-weight: bold;
+    min-width: 44px;
+}}
+QLabel#CaptionLabel {{
+    color: #5E4F46;
     font-size: 13px;
-}
-QCheckBox::indicator {
-    width: 18px;
-    height: 18px;
-    border-radius: 5px;
-    border: 1px solid #3A3A4A;
-    background-color: #121216;
-}
-QCheckBox::indicator:checked {
-    background-color: #39C5BB;
-    border-color: #39C5BB;
-}
-QSlider::groove:horizontal {
-    height: 5px;
-    background: #2B2B36;
-    border-radius: 2px;
-}
-QSlider::sub-page:horizontal {
-    background: #39C5BB;
-    border-radius: 2px;
-}
-QSlider::handle:horizontal {
-    background: #ECECF1;
-    border: 2px solid #39C5BB;
+}}
+QLabel#StatusLabel {{
+    color: #2B211C;
+    font-size: 13px;
+    padding: 2px 6px;
+}}
+QWidget#ControlsWidget {{
+    background: transparent;
+}}
+QFrame#BannerFrame {{
+    background-color: #DFF7F3;
+    border-top: 2px solid #8A8178;
+    border-left: 2px solid #8A8178;
+    border-right: 2px solid #F7F4EE;
+    border-bottom: 2px solid #F7F4EE;
+    border-radius: 0px;
+}}
+QFrame#StageFrame {{
+    background-color: #E0F7F3;
+    border-top: 2px solid #8A8178;
+    border-left: 2px solid #8A8178;
+    border-right: 2px solid #F7F4EE;
+    border-bottom: 2px solid #F7F4EE;
+    border-radius: 0px;
+}}
+QFrame#MarqueeFrame {{
+    background-color: #DFDCD5;
+    border-top: 2px solid #8A8178;
+    border-left: 2px solid #8A8178;
+    border-right: 2px solid #F7F4EE;
+    border-bottom: 2px solid #F7F4EE;
+    border-radius: 0px;
+}}
+QGroupBox {{
+    background-color: #DFDCD5;
+    color: #2B211C;
+    font-family: "{font_family}", "MS Sans Serif", sans-serif;
+    font-size: 15px;
+    font-weight: bold;
+    border: 1px dashed #8A8178;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-radius: 0px;
+}}
+QGroupBox::title {{
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: 10px;
+    padding: 0px 4px 0px 18px;
+    background-color: #D4D0C8;
+    color: #2B211C;
+}}
+QFrame#GifFrame {{
+    background-color: #FFFFFF;
+    border-top: 2px solid #8A8178;
+    border-left: 2px solid #8A8178;
+    border-right: 2px solid #F7F4EE;
+    border-bottom: 2px solid #F7F4EE;
+    border-radius: 0px;
+}}
+QFrame#StatusBox {{
+    background-color: #D4D0C8;
+    border-top: 1px solid #8A8178;
+    border-left: 1px solid #8A8178;
+    border-right: 1px solid #F7F4EE;
+    border-bottom: 1px solid #F7F4EE;
+    border-radius: 0px;
+}}
+QCheckBox {{
+    spacing: 8px;
+    color: #2B211C;
+    font-family: "{font_family}", "MS Sans Serif", sans-serif;
+    font-size: 15px;
+}}
+QCheckBox:disabled {{
+    color: #7D7067;
+}}
+QCheckBox::indicator {{
     width: 14px;
     height: 14px;
-    margin: -6px 0;
-    border-radius: 8px;
-}
-QPushButton {
-    background-color: #24242E;
-    color: #ECECF1;
-    border: 1px solid #323240;
-    border-radius: 7px;
-    padding: 6px 14px;
-}
-QPushButton:hover {
-    border-color: #39C5BB;
-    color: #39C5BB;
-}
-QPushButton:checked {
-    background-color: #39C5BB;
-    color: #121216;
-    border-color: #39C5BB;
-    font-weight: 600;
-}
-QSpinBox {
-    background-color: #121216;
-    color: #ECECF1;
-    border: 1px solid #323240;
-    border-radius: 6px;
-    padding: 3px 8px;
+    background-color: #F7F4EE;
+    border-top: 2px solid #6E655D;
+    border-left: 2px solid #6E655D;
+    border-right: 2px solid #F7F4EE;
+    border-bottom: 2px solid #F7F4EE;
+    border-radius: 0px;
+}}
+QCheckBox::indicator:checked {{
+    background-color: #2F7A77;
+    border-top: 2px solid #4F453E;
+    border-left: 2px solid #4F453E;
+    border-right: 2px solid #F7F4EE;
+    border-bottom: 2px solid #F7F4EE;
+}}
+QCheckBox::indicator:disabled {{
+    background-color: #D4D0C8;
+}}
+QSlider::groove:horizontal {{
+    height: 6px;
+    background-color: #C4BFB6;
+    border-top: 1px solid #6E655D;
+    border-left: 1px solid #6E655D;
+    border-right: 1px solid #F7F4EE;
+    border-bottom: 1px solid #F7F4EE;
+    border-radius: 0px;
+}}
+QSlider::sub-page:horizontal {{
+    background-color: #3A8C89;
+    border-radius: 0px;
+}}
+QSlider::handle:horizontal {{
+    background-color: #D4D0C8;
+    border-top: 2px solid #F7F4EE;
+    border-left: 2px solid #F7F4EE;
+    border-right: 2px solid #4F453E;
+    border-bottom: 2px solid #4F453E;
+    width: 11px;
+    height: 18px;
+    margin: -7px 0px;
+    border-radius: 0px;
+}}
+QPushButton {{
+    background-color: #D4D0C8;
+    color: #2B211C;
+    font-family: "{font_family}", "MS Sans Serif", sans-serif;
+    font-size: 15px;
+    padding: 4px 12px;
+    border-top: 2px solid #F7F4EE;
+    border-left: 2px solid #F7F4EE;
+    border-right: 2px solid #4F453E;
+    border-bottom: 2px solid #4F453E;
+    border-radius: 0px;
+}}
+QPushButton:hover {{
+    background-color: #DDD9D1;
+}}
+QPushButton:pressed, QPushButton:checked {{
+    background-color: #C9C4BA;
+    border-top: 2px solid #4F453E;
+    border-left: 2px solid #4F453E;
+    border-right: 2px solid #F7F4EE;
+    border-bottom: 2px solid #F7F4EE;
+}}
+QPushButton:disabled {{
+    color: #7D7067;
+}}
+QSpinBox {{
+    background-color: #F7F4EE;
+    color: #2B211C;
+    font-family: "{font_family}", "MS Sans Serif", sans-serif;
+    font-size: 15px;
+    border-top: 2px solid #6E655D;
+    border-left: 2px solid #6E655D;
+    border-right: 2px solid #F7F4EE;
+    border-bottom: 2px solid #F7F4EE;
+    border-radius: 0px;
+    padding: 2px 6px;
     min-width: 68px;
-}
-QSpinBox:focus {
-    border-color: #39C5BB;
-}
-QSpinBox:disabled {
-    color: #5E5E6E;
-    border-color: #24242E;
-}
+}}
+QSpinBox:disabled {{
+    background-color: #D4D0C8;
+    color: #7D7067;
+}}
 """
 
 
+def _build_win95_minimize_icon(color: str = "#2B211C") -> QIcon:
+    """Create the classic Windows 95 pixel-art minimize button glyph."""
+    pm = QPixmap(12, 12)
+    pm.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pm)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(color))
+    # Classic 6x2 horizontal bar near the bottom
+    painter.drawRect(3, 8, 6, 2)
+    painter.end()
+    return QIcon(pm)
+
+
+def _build_win95_close_icon(color: str = "#2B211C") -> QIcon:
+    """Create the classic Windows 95 pixel-art close (X) button glyph."""
+    pattern = [
+        "XX    XX",
+        " XX  XX ",
+        "  XXXX  ",
+        "   XX   ",
+        "  XXXX  ",
+        " XX  XX ",
+        "XX    XX",
+    ]
+    pm = QPixmap(12, 12)
+    pm.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pm)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(color))
+    ox, oy = 2, 3
+    for row_idx, row in enumerate(pattern):
+        for col_idx, ch in enumerate(row):
+            if ch == "X":
+                painter.drawRect(ox + col_idx, oy + row_idx, 1, 1)
+    painter.end()
+    return QIcon(pm)
+
+
+class Win95TitleBar(QWidget):
+    """Draggable Windows 95-style custom title bar."""
+
+    minimize_clicked = Signal()
+    close_clicked = Signal()
+
+    def __init__(self, title: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("TitleBar")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._drag_offset: QPoint | None = None
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(6, 2, 4, 2)
+        layout.setSpacing(3)
+
+        self.title_label = QLabel(title)
+        self.title_label.setObjectName("TitleBarText")
+        layout.addWidget(self.title_label, 1)
+
+        self.min_button = QPushButton()
+        self.min_button.setObjectName("TitleButton")
+        self.min_button.setIcon(_build_win95_minimize_icon())
+        self.min_button.setIconSize(QSize(12, 12))
+        self.min_button.setToolTip("Minimize")
+        self.min_button.clicked.connect(self.minimize_clicked.emit)
+        layout.addWidget(self.min_button)
+
+        self.close_title_button = QPushButton()
+        self.close_title_button.setObjectName("TitleButton")
+        self.close_title_button.setIcon(_build_win95_close_icon())
+        self.close_title_button.setIconSize(QSize(12, 12))
+        self.close_title_button.setToolTip("Close")
+        self.close_title_button.clicked.connect(self.close_clicked.emit)
+        layout.addWidget(self.close_title_button)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            win = self.window()
+            if win is not None:
+                self._drag_offset = event.globalPosition().toPoint() - win.frameGeometry().topLeft()
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._drag_offset is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            win = self.window()
+            if win is not None:
+                win.move(event.globalPosition().toPoint() - self._drag_offset)
+                event.accept()
+                return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_offset = None
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
+class BlinkieMarqueeWidget(QWidget):
+    """Seamless right-to-left scrolling marquee of animated blinkie GIFs (Miku, Miku, Beam)."""
+
+    ITEM_W = 150
+    ITEM_H = 20
+    GAP = 6
+
+    def __init__(self, blinkies_dir: Path, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedHeight(self.ITEM_H + 4)
+        self._scroll_x = 0
+        self._pattern: list[QMovie] = []
+        self._unique_movies: list[QMovie] = []
+
+        miku_path = blinkies_dir / "Miku.gif"
+        beam_path = blinkies_dir / "beam.gif"
+
+        miku_movie: QMovie | None = None
+        beam_movie: QMovie | None = None
+
+        if miku_path.exists():
+            miku_movie = QMovie(str(miku_path), parent=self)
+            miku_movie.setScaledSize(QSize(self.ITEM_W, self.ITEM_H))
+            miku_movie.jumpToFrame(0)
+            self._unique_movies.append(miku_movie)
+
+        if beam_path.exists():
+            beam_movie = QMovie(str(beam_path), parent=self)
+            beam_movie.setScaledSize(QSize(self.ITEM_W, self.ITEM_H))
+            beam_movie.jumpToFrame(0)
+            self._unique_movies.append(beam_movie)
+
+        # Pattern: Miku, Miku, Beam, repeating seamlessly
+        if miku_movie is not None:
+            self._pattern.append(miku_movie)
+            self._pattern.append(miku_movie)
+        if beam_movie is not None:
+            self._pattern.append(beam_movie)
+
+        self._step_px = self.ITEM_W + self.GAP
+        self._cycle_w = max(1, len(self._pattern) * self._step_px)
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)
+        self._timer.timeout.connect(self._on_tick)
+
+    def start(self) -> None:
+        if not self._pattern:
+            return
+        for mv in self._unique_movies:
+            mv.start()
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def pause(self) -> None:
+        self._timer.stop()
+        for mv in self._unique_movies:
+            mv.setPaused(True)
+
+    def _on_tick(self) -> None:
+        self._scroll_x = (self._scroll_x + 1) % self._cycle_w
+        self.update()
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        if not self._pattern:
+            return
+        painter = QPainter(self)
+        painter.setClipRect(self.rect())
+        y = (self.height() - self.ITEM_H) // 2
+        x = -self._scroll_x
+        idx = 0
+        count = len(self._pattern)
+        w = self.width()
+        while x < w:
+            if x + self.ITEM_W > 0:
+                pm = self._pattern[idx % count].currentPixmap()
+                if not pm.isNull():
+                    painter.drawPixmap(x, y, pm)
+            x += self._step_px
+            idx += 1
+        painter.end()
+
+
 class SettingsDialog(QDialog):
-    """Minimalist dark settings window for Miku Desktop."""
+    """Frameless light Windows 95-style settings window for Miku Desktop."""
 
     config_changed = Signal(object)      # emits AppConfig
     zone_edit_toggled = Signal(bool)     # emits True when editing zones on screen
@@ -126,63 +490,115 @@ class SettingsDialog(QDialog):
         self,
         config: AppConfig,
         icon_path: Path | None = None,
+        gif_path: Path | None = None,
+        font_path: Path | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._config = replace(config)
         self._updating_ui = False
+        self._icon_path = icon_path
+        self._gif_path = gif_path or (get_ui_dir() / "angai313-miku.gif")
+        self._movie: QMovie | None = None
+        self._movies: list[QMovie] = []
 
-        self.setWindowTitle("Miku Desktop — Налаштування")
-        self.setFixedWidth(360)
-        self.setStyleSheet(DARK_MINIMAL_QSS)
+        font_family = load_ui_font_family(font_path)
+        self.setWindowTitle("Miku Desktop - Settings")
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
+        self.setStyleSheet(build_win95_light_qss(font_family))
         if icon_path and icon_path.exists():
             self.setWindowIcon(QIcon(str(icon_path)))
 
         self._build_ui()
         self.sync_from_config(self._config)
+        self.adjustSize()
+        self.setFixedSize(self.sizeHint())
 
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(18, 18, 18, 18)
-        root.setSpacing(14)
+        shell_layout = QVBoxLayout(self)
+        shell_layout.setContentsMargins(0, 0, 0, 0)
+        shell_layout.setSpacing(0)
 
-        # Header
-        header = QVBoxLayout()
-        header.setSpacing(2)
-        title = QLabel("Hatsune Miku 39")
-        title.setObjectName("TitleLabel")
-        subtitle = QLabel("Налаштування аватара на робочому столі")
-        subtitle.setObjectName("SubLabel")
-        header.addWidget(title)
-        header.addWidget(subtitle)
-        root.addLayout(header)
+        outer_frame = QFrame()
+        outer_frame.setObjectName("WindowOuterFrame")
+        self._outer_frame = outer_frame
+        shell_layout.addWidget(outer_frame)
 
-        # Card 1: Visibility & Behavior
-        behavior_card = QFrame()
-        behavior_card.setObjectName("Card")
-        b_layout = QVBoxLayout(behavior_card)
-        b_layout.setContentsMargins(14, 12, 14, 12)
-        b_layout.setSpacing(10)
+        root = QVBoxLayout(outer_frame)
+        root.setContentsMargins(3, 3, 3, 8)
+        root.setSpacing(6)
 
-        self.enabled_checkbox = QCheckBox("Увімкнути Міку на робочому столі")
+        # Custom Win95 title bar
+        self.title_bar = Win95TitleBar(
+            title="Miku Desktop.exe",
+            parent=outer_frame,
+        )
+        self.title_bar.minimize_clicked.connect(self.showMinimized)
+        self.title_bar.close_clicked.connect(self.hide)
+        root.addWidget(self.title_bar)
+
+        # Decorative animated pastel Neocities banner strip aligned flush with title bar width
+        banner_frame = QFrame()
+        banner_frame.setObjectName("BannerFrame")
+        bf_layout = QHBoxLayout(banner_frame)
+        bf_layout.setContentsMargins(0, 0, 0, 0)
+        bf_layout.setSpacing(0)
+
+        self.banner_label = QLabel()
+        self.banner_label.setFixedSize(564, 24)
+        self.banner_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        banner_path = get_ui_dir() / "top_banner.gif"
+        if banner_path.exists():
+            banner_movie = QMovie(str(banner_path), parent=self.banner_label)
+            banner_movie.setScaledSize(QSize(564, 24))
+            banner_movie.jumpToFrame(0)
+            self.banner_label.setMovie(banner_movie)
+            self._movies.append(banner_movie)
+        bf_layout.addWidget(self.banner_label)
+        root.addWidget(banner_frame)
+
+        # Main two-column body: dashed settings groups on left, pastel Miku stage on right
+        body = QHBoxLayout()
+        body.setContentsMargins(8, 0, 8, 0)
+        body.setSpacing(10)
+
+        # Left column: controls
+        controls_widget = QWidget()
+        controls_widget.setObjectName("ControlsWidget")
+        controls_widget.setFixedWidth(292)
+        self._controls_widget = controls_widget
+        controls_col = QVBoxLayout(controls_widget)
+        controls_col.setContentsMargins(0, 0, 0, 0)
+        controls_col.setSpacing(8)
+
+        # Group 1: Behavior
+        behavior_group = QGroupBox("Behavior")
+        b_layout = QVBoxLayout(behavior_group)
+        b_layout.setContentsMargins(10, 8, 10, 8)
+        b_layout.setSpacing(6)
+
+        self.enabled_checkbox = QCheckBox("Enable Miku on desktop")
         self.enabled_checkbox.toggled.connect(self._on_changed)
 
-        self.sit_only_checkbox = QCheckBox("Тільки сидіти (не заважати)")
+        self.sit_only_checkbox = QCheckBox("Sit only (do not disturb)")
         self.sit_only_checkbox.toggled.connect(self._on_changed)
+
+        self.autostart_checkbox = QCheckBox("Start with Windows")
+        self.autostart_checkbox.toggled.connect(self._on_changed)
 
         b_layout.addWidget(self.enabled_checkbox)
         b_layout.addWidget(self.sit_only_checkbox)
-        root.addWidget(behavior_card)
+        b_layout.addWidget(self.autostart_checkbox)
+        controls_col.addWidget(behavior_group)
 
-        # Card 2: Scale
-        scale_card = QFrame()
-        scale_card.setObjectName("Card")
-        s_layout = QVBoxLayout(scale_card)
-        s_layout.setContentsMargins(14, 12, 14, 12)
-        s_layout.setSpacing(8)
+        # Group 2: Scale
+        scale_group = QGroupBox("Scale")
+        s_layout = QVBoxLayout(scale_group)
+        s_layout.setContentsMargins(10, 8, 10, 8)
+        s_layout.setSpacing(6)
 
         s_top = QHBoxLayout()
-        s_top.addWidget(QLabel("Масштаб Міку"))
+        s_top.addWidget(QLabel("Avatar size"))
         s_top.addStretch()
         self.scale_value_label = QLabel("100%")
         self.scale_value_label.setObjectName("ValueLabel")
@@ -196,17 +612,16 @@ class SettingsDialog(QDialog):
 
         s_layout.addLayout(s_top)
         s_layout.addWidget(self.scale_slider)
-        root.addWidget(scale_card)
+        controls_col.addWidget(scale_group)
 
-        # Card 3: Audio
-        audio_card = QFrame()
-        audio_card.setObjectName("Card")
-        a_layout = QVBoxLayout(audio_card)
-        a_layout.setContentsMargins(14, 12, 14, 12)
-        a_layout.setSpacing(8)
+        # Group 3: Audio
+        audio_group = QGroupBox("Audio")
+        a_layout = QVBoxLayout(audio_group)
+        a_layout.setContentsMargins(10, 8, 10, 8)
+        a_layout.setSpacing(6)
 
         a_top = QHBoxLayout()
-        a_top.addWidget(QLabel("Гучність звуків"))
+        a_top.addWidget(QLabel("Sound volume"))
         a_top.addStretch()
         self.volume_value_label = QLabel("70%")
         self.volume_value_label.setObjectName("ValueLabel")
@@ -214,13 +629,14 @@ class SettingsDialog(QDialog):
         a_top.addWidget(self.volume_value_label)
 
         a_row = QHBoxLayout()
-        a_row.setSpacing(10)
+        a_row.setSpacing(8)
         self.volume_slider = QSlider(Qt.Orientation.Horizontal)
         self.volume_slider.setRange(0, 100)
         self.volume_slider.valueChanged.connect(self._on_changed)
 
         self.mute_button = QPushButton("Mute")
         self.mute_button.setCheckable(True)
+        self.mute_button.setMinimumWidth(78)
         self.mute_button.toggled.connect(self._on_changed)
 
         a_row.addWidget(self.volume_slider, 1)
@@ -228,26 +644,20 @@ class SettingsDialog(QDialog):
 
         a_layout.addLayout(a_top)
         a_layout.addLayout(a_row)
-        root.addWidget(audio_card)
+        controls_col.addWidget(audio_group)
 
-        # Card 4: Screen Zoning
-        zone_card = QFrame()
-        zone_card.setObjectName("Card")
-        z_layout = QVBoxLayout(zone_card)
-        z_layout.setContentsMargins(14, 12, 14, 12)
-        z_layout.setSpacing(8)
+        # Group 4: Screen Zoning
+        zone_group = QGroupBox("Screen Zoning")
+        z_layout = QVBoxLayout(zone_group)
+        z_layout.setContentsMargins(10, 8, 10, 8)
+        z_layout.setSpacing(6)
 
-        z_title = QLabel("Зонування екрана")
-        z_title.setStyleSheet("font-weight: 600; color: #ECECF1;")
-        z_layout.addWidget(z_title)
-
-        self.zone_fullscreen_checkbox = QCheckBox("Дозволити весь екран")
+        self.zone_fullscreen_checkbox = QCheckBox("Allow full screen")
         self.zone_fullscreen_checkbox.toggled.connect(self._on_zone_fullscreen_toggled)
         z_layout.addWidget(self.zone_fullscreen_checkbox)
 
-        # Left zone row
         left_row = QHBoxLayout()
-        self.zone_left_checkbox = QCheckBox("Ліва зона")
+        self.zone_left_checkbox = QCheckBox("Left zone")
         self.zone_left_checkbox.toggled.connect(self._on_changed)
         self.zone_left_spin = QSpinBox()
         self.zone_left_spin.setRange(MIN_ZONE_PCT, 100)
@@ -258,9 +668,8 @@ class SettingsDialog(QDialog):
         left_row.addWidget(self.zone_left_spin)
         z_layout.addLayout(left_row)
 
-        # Right zone row
         right_row = QHBoxLayout()
-        self.zone_right_checkbox = QCheckBox("Права зона")
+        self.zone_right_checkbox = QCheckBox("Right zone")
         self.zone_right_checkbox.toggled.connect(self._on_changed)
         self.zone_right_spin = QSpinBox()
         self.zone_right_spin.setRange(MIN_ZONE_PCT, 100)
@@ -271,20 +680,135 @@ class SettingsDialog(QDialog):
         right_row.addWidget(self.zone_right_spin)
         z_layout.addLayout(right_row)
 
-        self.zone_edit_button = QPushButton("Редагувати зони на екрані")
+        self.zone_edit_button = QPushButton("Edit zones on screen")
         self.zone_edit_button.setCheckable(True)
         self.zone_edit_button.toggled.connect(self._on_zone_edit_toggled)
         z_layout.addWidget(self.zone_edit_button)
 
-        root.addWidget(zone_card)
+        controls_col.addWidget(zone_group)
 
-        # Footer
-        footer = QHBoxLayout()
-        footer.addStretch()
-        self.close_button = QPushButton("Закрити")
-        self.close_button.clicked.connect(self.hide)
-        footer.addWidget(self.close_button)
-        root.addLayout(footer)
+        # Mini animated star/heart/sparkle GIFs on the open right areas of the settings blocks
+        # + themed animated pixel icons right in front of each section title
+        stickers_dir = get_ui_dir() / "stickers"
+        panel_decors: list[tuple[QWidget, str, int, int]] = [
+            # Section header icons (aligned in front of QGroupBox::title text)
+            (behavior_group, "icon_behavior.gif", 13, 5),
+            (scale_group, "icon_scale.gif", 13, 4),
+            (audio_group, "icon_audio.gif", 13, 3),
+            (zone_group, "icon_zones.gif", 12, 4),
+            # Right-side open space sparkles
+            (behavior_group, "mini_star_yellow.gif", 262, 24),
+            (behavior_group, "mini_sparkle_lav.gif", 246, 46),
+            (behavior_group, "mini_heart_pink.gif", 264, 62),
+            (behavior_group, "mini_star_blue.gif", 248, 76),
+            (scale_group, "mini_sparkle_lav.gif", 196, 26),
+            (scale_group, "mini_star_blue.gif", 212, 24),
+            (audio_group, "mini_star_yellow.gif", 198, 24),
+            (audio_group, "mini_sparkle_lav.gif", 216, 26),
+            (zone_group, "mini_star_yellow.gif", 262, 24),
+            (zone_group, "mini_sparkle_lav.gif", 244, 26),
+            (zone_group, "mini_heart_pink.gif", 224, 26),
+        ]
+        for host_group, filename, dx, dy in panel_decors:
+            sp = stickers_dir / filename
+            if not sp.exists():
+                continue
+            dlbl = QLabel(host_group)
+            dlbl.setStyleSheet("background: transparent; border: none;")
+            dlbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            dmv = QMovie(str(sp), parent=dlbl)
+            dmv.jumpToFrame(0)
+            dsz = dmv.currentPixmap().size()
+            if dsz.isValid():
+                dlbl.setFixedSize(dsz)
+            dlbl.setMovie(dmv)
+            dlbl.move(dx, dy)
+            self._movies.append(dmv)
+
+        body.addWidget(controls_widget)
+
+        # Right column: sunken Win95 pastel room stage with Miku + animated pixel GIF stickers
+        stage_frame = QFrame()
+        stage_frame.setObjectName("StageFrame")
+        sf_layout = QVBoxLayout(stage_frame)
+        sf_layout.setContentsMargins(0, 0, 0, 0)
+        sf_layout.setSpacing(0)
+
+        stage_w, stage_h = 240, 444
+        stage_canvas = QWidget()
+        stage_canvas.setFixedSize(stage_w, stage_h)
+        sf_layout.addWidget(stage_canvas)
+
+        # Pre-rendered pastel checkerboard room background
+        bg_label = QLabel(stage_canvas)
+        bg_label.setGeometry(0, 0, stage_w, stage_h)
+        bg_path = get_ui_dir() / "miku_stage_bg.png"
+        if bg_path.exists():
+            bg_label.setPixmap(QPixmap(str(bg_path)))
+
+        # Floating animated pixel GIF stickers (no cassette, no speech bubble, no bottom text)
+        stickers_dir = get_ui_dir() / "stickers"
+        sticker_placements = [
+            ("leek.gif", 14, 102),
+            ("sparkle_pink.gif", 46, 56),
+            ("star.gif", 168, 42),
+            ("sparkle_pink.gif", 204, 34),
+            ("note_single.gif", 178, 88),
+            ("heart.gif", 202, 100),
+            ("sparkle_gold.gif", 56, 188),
+            ("note_double.gif", 24, 224),
+            ("note_single.gif", 10, 260),
+            ("heart.gif", 52, 274),
+            ("sparkle_gold.gif", 198, 310),
+        ]
+        for filename, sx, sy in sticker_placements:
+            sp = stickers_dir / filename
+            if not sp.exists():
+                continue
+            lbl = QLabel(stage_canvas)
+            lbl.setStyleSheet("background: transparent; border: none;")
+            lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            mv = QMovie(str(sp))
+            mv.jumpToFrame(0)
+            sz = mv.currentPixmap().size()
+            if sz.isValid():
+                lbl.setFixedSize(sz)
+            lbl.setMovie(mv)
+            lbl.move(sx, sy)
+            self._movies.append(mv)
+
+        # Main animated Miku GIF — slightly larger, feet centered horizontally in the stage
+        gif_w, gif_h = 346, 360
+        self.gif_label = QLabel(stage_canvas)
+        self.gif_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.gif_label.setFixedSize(gif_w, gif_h)
+        self.gif_label.setStyleSheet("background: transparent; border: none;")
+        self.gif_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        if self._gif_path.exists():
+            self._movie = QMovie(str(self._gif_path))
+            self._movie.setScaledSize(QSize(gif_w, gif_h))
+            self.gif_label.setMovie(self._movie)
+            self._movie.jumpToFrame(0)
+            self._movies.append(self._movie)
+        else:
+            self.gif_label.setText("MIKU 39")
+        # Position so her feet stand centered horizontally on the perspective floor
+        self.gif_label.move(-74, stage_h - gif_h - 10)
+
+        body.addWidget(stage_frame)
+        root.addLayout(body)
+
+        # Bottom seamless marquee of animated blinkies aligned flush with title bar width
+        marquee_frame = QFrame()
+        marquee_frame.setObjectName("MarqueeFrame")
+        mf_layout = QHBoxLayout(marquee_frame)
+        mf_layout.setContentsMargins(0, 0, 0, 0)
+        mf_layout.setSpacing(0)
+
+        self.blinkie_marquee = BlinkieMarqueeWidget(get_ui_dir() / "blinkies", parent=marquee_frame)
+        self.blinkie_marquee.setFixedWidth(564)
+        mf_layout.addWidget(self.blinkie_marquee)
+        root.addWidget(marquee_frame)
 
     def sync_from_config(self, config: AppConfig) -> None:
         """Update widgets from AppConfig without emitting change signals."""
@@ -292,6 +816,7 @@ class SettingsDialog(QDialog):
         self._config = replace(config)
         self.enabled_checkbox.setChecked(config.enabled)
         self.sit_only_checkbox.setChecked(config.sit_only_mode)
+        self.autostart_checkbox.setChecked(config.autostart)
 
         scale_pct = int(round(config.scale * 100))
         self.scale_slider.setValue(scale_pct)
@@ -301,7 +826,7 @@ class SettingsDialog(QDialog):
         self.volume_slider.setValue(vol_pct)
         self.volume_value_label.setText(f"{vol_pct}%")
         self.mute_button.setChecked(config.muted)
-        self.mute_button.setText("Без звуку" if config.muted else "Звук")
+        self.mute_button.setText("Muted" if config.muted else "Sound")
 
         self.zone_fullscreen_checkbox.setChecked(config.zone_full_screen)
         self.zone_left_checkbox.setChecked(config.zone_left_enabled)
@@ -323,7 +848,7 @@ class SettingsDialog(QDialog):
 
     def _on_zone_edit_toggled(self, active: bool) -> None:
         self.zone_edit_button.setText(
-            "Завершити редагування зон" if active else "Редагувати зони на екрані"
+            "Finish editing zones" if active else "Edit zones on screen"
         )
         self.zone_edit_toggled.emit(bool(active))
 
@@ -360,7 +885,7 @@ class SettingsDialog(QDialog):
 
         self.scale_value_label.setText(f"{scale_pct}%")
         self.volume_value_label.setText(f"{vol_pct}%")
-        self.mute_button.setText("Без звуку" if muted else "Звук")
+        self.mute_button.setText("Muted" if muted else "Sound")
 
         self._config = AppConfig(
             enabled=self.enabled_checkbox.isChecked(),
@@ -368,6 +893,7 @@ class SettingsDialog(QDialog):
             volume=vol_pct / 100.0,
             muted=muted,
             sit_only_mode=self.sit_only_checkbox.isChecked(),
+            autostart=self.autostart_checkbox.isChecked(),
             zone_full_screen=self.zone_fullscreen_checkbox.isChecked(),
             zone_left_enabled=self.zone_left_checkbox.isChecked(),
             zone_right_enabled=self.zone_right_checkbox.isChecked(),
@@ -380,12 +906,24 @@ class SettingsDialog(QDialog):
         self.sync_from_config(self._config)
         self.config_changed.emit(self._config)
 
+    def showEvent(self, event: QShowEvent) -> None:
+        for mv in self._movies:
+            mv.start()
+        self.blinkie_marquee.start()
+        super().showEvent(event)
+
     def hideEvent(self, event: QHideEvent) -> None:
+        for mv in self._movies:
+            mv.setPaused(True)
+        self.blinkie_marquee.pause()
         if self.zone_edit_button.isChecked():
             self.zone_edit_button.setChecked(False)
         super().hideEvent(event)
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        for mv in self._movies:
+            mv.setPaused(True)
+        self.blinkie_marquee.pause()
         if self.zone_edit_button.isChecked():
             self.zone_edit_button.setChecked(False)
         super().closeEvent(event)

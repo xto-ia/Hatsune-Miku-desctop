@@ -21,6 +21,9 @@ def test_settings_dialog_emits_updated_config(qtbot) -> None:
     dlg.sit_only_checkbox.setChecked(True)
     assert received[-1].sit_only_mode is True
 
+    dlg.autostart_checkbox.setChecked(True)
+    assert received[-1].autostart is True
+
     dlg.mute_button.setChecked(True)
     assert received[-1].muted is True
 

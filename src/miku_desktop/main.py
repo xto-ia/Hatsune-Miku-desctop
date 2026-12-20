@@ -15,6 +15,7 @@ from miku_desktop.ui.avatar_window import AvatarWindow
 from miku_desktop.ui.settings_dialog import SettingsDialog
 from miku_desktop.ui.tray import MikuTrayIcon
 from miku_desktop.ui.zone_overlay import ZoneOverlayManager
+from miku_desktop.win32.autostart import is_autostart_enabled, set_autostart_enabled
 from miku_desktop.win32.hooks import WinEventHookManager
 from miku_desktop.win32.window_tracker import Win32WindowTracker
 from miku_desktop.win32.zorder import ZOrderManager
@@ -49,6 +50,7 @@ def main() -> int:
 
     cfg_path = get_config_path()
     config = load_config(cfg_path)
+    config.autostart = is_autostart_enabled()
 
     primary_screen = app.primaryScreen()
     dpi_scale = float(primary_screen.devicePixelRatio()) if primary_screen else None
@@ -87,6 +89,9 @@ def main() -> int:
     def apply_and_save(new_cfg: AppConfig) -> None:
         new_cfg.last_x = int(round(avatar.fsm.x))
         new_cfg.last_y = int(round(avatar.fsm.y))
+        if new_cfg.autostart != state["config"].autostart:
+            set_autostart_enabled(new_cfg.autostart)
+            new_cfg.autostart = is_autostart_enabled()
         state["config"] = new_cfg
         avatar.apply_config(new_cfg)
         zone_overlay.sync_config(new_cfg)
@@ -108,6 +113,7 @@ def main() -> int:
             volume=cur.volume,
             muted=cur.muted,
             sit_only_mode=cur.sit_only_mode,
+            autostart=cur.autostart,
             zone_full_screen=cur.zone_full_screen,
             zone_left_enabled=cur.zone_left_enabled,
             zone_right_enabled=cur.zone_right_enabled,

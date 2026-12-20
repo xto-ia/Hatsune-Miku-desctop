@@ -43,6 +43,16 @@ def get_icons_dir() -> Path:
     return get_assets_dir() / "icons"
 
 
+def get_ui_dir() -> Path:
+    """Return path to UI media directory."""
+    return get_assets_dir() / "ui"
+
+
+def get_fonts_dir() -> Path:
+    """Return path to fonts directory."""
+    return get_assets_dir() / "fonts"
+
+
 def get_config_path() -> Path:
     """Return persistent user config.json path under %APPDATA% (with fallback)."""
     appdata = os.environ.get("APPDATA")

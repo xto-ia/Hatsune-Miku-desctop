@@ -32,6 +32,7 @@ class AppConfig:
     volume: float = 0.7
     muted: bool = False
     sit_only_mode: bool = False
+    autostart: bool = False
     zone_full_screen: bool = False
     zone_left_enabled: bool = True
     zone_right_enabled: bool = True
@@ -46,6 +47,7 @@ class AppConfig:
         self.volume = round(clamp(self.volume, MIN_VOLUME, MAX_VOLUME), 2)
         self.muted = bool(self.muted)
         self.sit_only_mode = bool(self.sit_only_mode)
+        self.autostart = bool(self.autostart)
         self.zone_full_screen = bool(self.zone_full_screen)
         self.zone_left_enabled = bool(self.zone_left_enabled)
         self.zone_right_enabled = bool(self.zone_right_enabled)
@@ -85,6 +87,7 @@ class AppConfig:
             "volume",
             "muted",
             "sit_only_mode",
+            "autostart",
             "zone_full_screen",
             "zone_left_enabled",
             "zone_right_enabled",
