@@ -27,6 +27,8 @@ HWND_TOP = ctypes.c_void_p(0)
 HWND_TOPMOST = ctypes.c_void_p(-1)
 HWND_NOTOPMOST = ctypes.c_void_p(-2)
 GW_HWNDPREV = 3
+GWL_EXSTYLE = -20
+WS_EX_TOPMOST = 0x00000008
 
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
@@ -118,11 +120,18 @@ class Win32ZOrderBackend:
             0,
             SWP_FLAGS,
         )
-        # Find the window immediately above target_hwnd in Z-order
+        # Find the window immediately above target_hwnd in Z-order.
+        # IMPORTANT: if prev_hwnd is in the TOPMOST band (e.g. Shell_TrayWnd when target_hwnd
+        # is the top normal window), passing prev_hwnd to SetWindowPos would silently promote
+        # miku_hwnd back into the TOPMOST band! Use HWND_TOP (top of normal band) instead.
         prev_hwnd = user32.GetWindow(wintypes.HWND(target_hwnd), GW_HWNDPREV)
         if prev_hwnd == miku_hwnd:
             return
-        insert_after = ctypes.c_void_p(prev_hwnd) if prev_hwnd else HWND_TOP
+        if prev_hwnd:
+            prev_ex = user32.GetWindowLongW(wintypes.HWND(prev_hwnd), GWL_EXSTYLE)
+            insert_after = HWND_TOP if (prev_ex & WS_EX_TOPMOST) else ctypes.c_void_p(prev_hwnd)
+        else:
+            insert_after = HWND_TOP
         user32.SetWindowPos(
             wintypes.HWND(miku_hwnd),
             insert_after,

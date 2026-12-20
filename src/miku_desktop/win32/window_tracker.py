@@ -15,8 +15,11 @@ SPI_GETWORKAREA = 0x0030
 SM_CXSCREEN = 0
 SM_CYSCREEN = 1
 GWL_EXSTYLE = -20
+WS_EX_TRANSPARENT = 0x00000020
 WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_LAYERED = 0x00080000
 WS_EX_NOACTIVATE = 0x08000000
+LWA_ALPHA = 0x00000002
 DWMWA_EXTENDED_FRAME_BOUNDS = 9
 DWMWA_CLOAKED = 14
 
@@ -57,6 +60,56 @@ def _get_window_title(hwnd: int) -> str:
     buf = ctypes.create_unicode_buffer(length + 1)
     user32.GetWindowTextW(hwnd, buf, length + 1)
     return buf.value
+
+
+def _is_invisible_or_clickthrough(hwnd: int, ex_style: int) -> bool:
+    """Return True if window is click-through, non-activating, or a near-transparent layered overlay."""
+    if ex_style & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE):
+        return True
+    if ex_style & WS_EX_LAYERED:
+        alpha = wintypes.BYTE(255)
+        flags = wintypes.DWORD(0)
+        ok = user32.GetLayeredWindowAttributes(
+            wintypes.HWND(hwnd),
+            None,
+            ctypes.byref(alpha),
+            ctypes.byref(flags),
+        )
+        if ok and (flags.value & LWA_ALPHA) and alpha.value < 20:
+            return True
+    return False
+
+
+def is_top_edge_occluded(
+    rect: Rect,
+    higher_rects: list[Rect],
+    min_visible_width: int = 60,
+) -> bool:
+    """Return True if a window's top edge is completely (or almost completely) covered by higher windows."""
+    if not higher_rects or rect.width <= 0:
+        return False
+
+    probe_y = rect.top + 4
+    # Start with a single uncovered interval [rect.left, rect.right]
+    uncovered: list[tuple[int, int]] = [(rect.left, rect.right)]
+
+    for hi in higher_rects:
+        if hi.top <= probe_y <= hi.bottom and hi.right > rect.left and hi.left < rect.right:
+            next_uncovered: list[tuple[int, int]] = []
+            for seg_l, seg_r in uncovered:
+                if hi.right <= seg_l or hi.left >= seg_r:
+                    next_uncovered.append((seg_l, seg_r))
+                else:
+                    if hi.left > seg_l:
+                        next_uncovered.append((seg_l, hi.left))
+                    if hi.right < seg_r:
+                        next_uncovered.append((hi.right, seg_r))
+            uncovered = next_uncovered
+            if not uncovered:
+                return True
+
+    max_visible = max((r - l) for l, r in uncovered)
+    return max_visible < min_visible_width
 
 
 def _is_cloaked(hwnd: int) -> bool:
@@ -138,6 +191,9 @@ class Win32WindowTracker:
             return None
         if not user32.IsWindowVisible(wintypes.HWND(hwnd)) or _is_cloaked(hwnd):
             return None
+        ex_style = user32.GetWindowLongW(wintypes.HWND(hwnd), GWL_EXSTYLE)
+        if _is_invisible_or_clickthrough(hwnd, ex_style):
+            return None
         phys_rect = _get_accurate_rect(hwnd)
         if phys_rect is None or phys_rect.width <= 0 or phys_rect.height <= 0:
             return None
@@ -163,6 +219,7 @@ class Win32WindowTracker:
     def list_visible_windows(self, exclude_hwnds: set[int] | None = None) -> list[WindowSnapshot]:
         excluded = exclude_hwnds or set()
         results: list[WindowSnapshot] = []
+        higher_rects: list[Rect] = []
         phys_screen = self._get_physical_screen_rect()
 
         @WNDENUMPROC
@@ -172,7 +229,7 @@ class Win32WindowTracker:
             if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
                 return True
             ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-            if ex_style & WS_EX_TOOLWINDOW:
+            if _is_invisible_or_clickthrough(hwnd, ex_style):
                 return True
             # Cheap title-length check BEFORE slower GetClassNameW / DWM IPC calls
             if user32.GetWindowTextLengthW(hwnd) <= 0:
@@ -189,6 +246,12 @@ class Win32WindowTracker:
 
             title = _get_window_title(hwnd)
             if not title:
+                return True
+
+            # Record this visible opaque window as an occluder for windows below it in Z-order
+            occluded = is_top_edge_occluded(phys_rect, higher_rects, min_visible_width=60)
+            higher_rects.append(phys_rect)
+            if occluded:
                 return True
 
             is_max = bool(user32.IsZoomed(hwnd))

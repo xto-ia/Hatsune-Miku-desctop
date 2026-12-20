@@ -334,11 +334,15 @@ class MikuFSM:
             restore = self._pre_fullscreen_state
             if restore in (MikuState.DRAG, MikuState.FALL, MikuState.JUMP_TO_WINDOW, MikuState.HIDDEN_FULLSCREEN):
                 restore = MikuState.IDLE
-            if restore != MikuState.SIT_WINDOW:
-                self.body.y = float(work_area.bottom - self.miku_height)
+            elif restore == MikuState.TRACK_MOUSE_SIT and self.target_window_hwnd is None:
+                restore = MikuState.SIT_TASKBAR
+            elif restore == MikuState.TRACK_MOUSE and self.target_window_hwnd is None:
+                restore = MikuState.IDLE
             changed, zch = self._enter_state(restore)
+            if restore != MikuState.SIT_WINDOW and self.target_window_hwnd is None:
+                self.body.y = float(work_area.bottom - self._current_anchor_height())
             events.state_changed = changed
-            events.zorder_changed = zch
+            events.zorder_changed = True or zch
         return events
 
     def _find_snap_window(self, work_area: Rect, windows: list[WindowSnapshot]) -> WindowSnapshot | None:
@@ -664,6 +668,8 @@ class MikuFSM:
                 events.zorder_changed |= zch
                 return events
             if self.state in (MikuState.TRACK_MOUSE, MikuState.TRACK_MOUSE_SIT):
+                if self.target_window_hwnd is None:
+                    self.body.y = float(work_area.bottom - self._current_anchor_height())
                 return events
 
         # 5. Grounding alignment & screen-zone return logic on taskbar

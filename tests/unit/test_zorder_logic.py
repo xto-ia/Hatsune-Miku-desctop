@@ -82,3 +82,21 @@ def test_dpi_scale_rect_conversion() -> None:
     logical = _scale_rect(phys, 1.25)
     assert logical == Rect(0, 0, 1536, 816)
     assert _scale_rect(phys, 1.0) == phys
+
+
+def test_top_edge_occlusion_detection() -> None:
+    from miku_desktop.core.geometry import Rect
+    from miku_desktop.win32.window_tracker import is_top_edge_occluded
+
+    behind = Rect(300, 300, 900, 700)
+    # Maximized window completely covers behind's top edge -> occluded
+    maximized = Rect(0, 0, 1920, 1040)
+    assert is_top_edge_occluded(behind, [maximized]) is True
+
+    # Window covering only left half leaves 300px visible -> NOT occluded
+    left_cover = Rect(0, 0, 600, 800)
+    assert is_top_edge_occluded(behind, [left_cover]) is False
+
+    # Two windows together covering the entire top edge -> occluded
+    right_cover = Rect(600, 0, 1200, 800)
+    assert is_top_edge_occluded(behind, [left_cover, right_cover]) is True

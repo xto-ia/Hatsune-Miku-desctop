@@ -61,6 +61,8 @@ def load_ui_font_family(font_path: Path | None = None) -> str:
 
 def build_win95_light_qss(font_family: str) -> str:
     """Build light Windows 95 QSS using the requested font and black-brown text."""
+    up_arrow_url = (get_ui_dir() / "arrow_up.png").as_posix()
+    down_arrow_url = (get_ui_dir() / "arrow_down.png").as_posix()
     return f"""
 QDialog {{
     background-color: #D4D0C8;
@@ -288,7 +290,16 @@ QSpinBox {{
     border-bottom: 2px solid #F7F4EE;
     border-radius: 0px;
     padding: 2px 6px;
-    min-width: 68px;
+}}
+QSpinBox::up-arrow {{
+    image: url("{up_arrow_url}");
+    width: 9px;
+    height: 5px;
+}}
+QSpinBox::down-arrow {{
+    image: url("{down_arrow_url}");
+    width: 9px;
+    height: 5px;
 }}
 QSpinBox:disabled {{
     background-color: #D4D0C8;
@@ -660,6 +671,7 @@ class SettingsDialog(QDialog):
         self.zone_left_checkbox = QCheckBox("Left zone")
         self.zone_left_checkbox.toggled.connect(self._on_changed)
         self.zone_left_spin = QSpinBox()
+        self.zone_left_spin.setFixedWidth(124)
         self.zone_left_spin.setRange(MIN_ZONE_PCT, 100)
         self.zone_left_spin.setSuffix("%")
         self.zone_left_spin.valueChanged.connect(self._on_changed)
@@ -672,6 +684,7 @@ class SettingsDialog(QDialog):
         self.zone_right_checkbox = QCheckBox("Right zone")
         self.zone_right_checkbox.toggled.connect(self._on_changed)
         self.zone_right_spin = QSpinBox()
+        self.zone_right_spin.setFixedWidth(124)
         self.zone_right_spin.setRange(MIN_ZONE_PCT, 100)
         self.zone_right_spin.setSuffix("%")
         self.zone_right_spin.valueChanged.connect(self._on_changed)

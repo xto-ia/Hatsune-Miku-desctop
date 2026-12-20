@@ -145,6 +145,26 @@ def test_sit_hips_ratio_seats_hips_on_window_top(work_area: Rect) -> None:
     assert fsm.state == MikuState.FALL
 
 
+def test_fullscreen_restore_preserves_sit_taskbar_anchor(work_area: Rect) -> None:
+    """Restoring from fullscreen overlay (e.g. Win+Shift+S) must keep seated Miku anchored at hips, not floating."""
+    fsm = MikuFSM(x=1600, y=work_area.bottom - 200 * 0.67, miku_width=200, miku_height=200, sit_hips_ratio=0.67)
+    fsm.state = MikuState.SIT_TASKBAR
+
+    fsm.on_fullscreen_changed(True, work_area)
+    assert fsm.state == MikuState.HIDDEN_FULLSCREEN
+
+    fsm.on_fullscreen_changed(False, work_area)
+    assert fsm.state == MikuState.SIT_TASKBAR
+    assert abs(fsm.y - (work_area.bottom - 200 * 0.67)) < 1e-3
+
+    # Also verify restoring from TRACK_MOUSE_SIT on taskbar does not float
+    fsm.state = MikuState.TRACK_MOUSE_SIT
+    fsm.on_fullscreen_changed(True, work_area)
+    fsm.on_fullscreen_changed(False, work_area)
+    assert fsm.state == MikuState.SIT_TASKBAR
+    assert abs(fsm.y - (work_area.bottom - 200 * 0.67)) < 1e-3
+
+
 def test_autonomous_fsm_does_not_trigger_dance_or_leek(work_area: Rect) -> None:
     fsm = MikuFSM(x=100, y=work_area.bottom - 160, rng=random.Random(42))
     seen: set[MikuState] = set()

@@ -195,6 +195,10 @@ class AvatarWindow(QWidget):
             self._last_window_scan = 0.0
             if self.fsm.target_window_hwnd is not None and not self.fsm.needs_topmost:
                 self._sync_zorder(force=force_zorder)
+            elif force_zorder and self.fsm.needs_topmost and self.fsm.state != MikuState.HIDDEN_FULLSCREEN:
+                # Foreground switch (e.g. clicking taskbar / Alt-Tab) can raise Shell_TrayWnd
+                # above Miku; immediately re-assert topmost so her legs stay above the taskbar.
+                self._sync_zorder(force=True)
 
     def _sync_zorder(self, force: bool = False) -> None:
         try:
@@ -231,6 +235,7 @@ class AvatarWindow(QWidget):
         if self.fsm.target_window_hwnd is not None and self.fsm.state in (
             MikuState.SIT_WINDOW,
             MikuState.TRACK_MOUSE,
+            MikuState.TRACK_MOUSE_SIT,
             MikuState.GREET,
         ):
             snap = self._win_provider.get_window_snapshot(self.fsm.target_window_hwnd)

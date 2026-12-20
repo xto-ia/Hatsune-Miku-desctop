@@ -625,6 +625,35 @@ def main() -> None:
     generate_top_banner_gif(UI_DIR / "top_banner.gif", width=564, height=24)
 
     generate_stickers()
+
+    # Crisp Win95 spinbox up/down pixel triangles (9x5 in espresso-black #2B211C)
+    arrow_pal = {"X": (43, 33, 28, 255)}
+    arrow_up = _draw_pixel_grid(
+        [
+            "....X....",
+            "...XXX...",
+            "..XXXXX..",
+            ".XXXXXXX.",
+            "XXXXXXXXX",
+        ],
+        arrow_pal,
+        scale=1,
+        white_outline=False,
+    )
+    arrow_down = _draw_pixel_grid(
+        [
+            "XXXXXXXXX",
+            ".XXXXXXX.",
+            "..XXXXX..",
+            "...XXX...",
+            "....X....",
+        ],
+        arrow_pal,
+        scale=1,
+        white_outline=False,
+    )
+    arrow_up.save(UI_DIR / "arrow_up.png")
+    arrow_down.save(UI_DIR / "arrow_down.png")
     print("Generated UI assets in:", UI_DIR)
 
 
