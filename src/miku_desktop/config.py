@@ -16,6 +16,9 @@ MAX_VOLUME = 1.0
 MIN_ZONE_PCT = 5
 MAX_ZONE_PCT = 100
 DEFAULT_ZONE_PCT = 25
+MIN_DANCE_VOLUME_THRESHOLD = 0
+MAX_DANCE_VOLUME_THRESHOLD = 100
+DEFAULT_DANCE_VOLUME_THRESHOLD = 35
 
 
 def clamp(value: float, lo: float, hi: float) -> float:
@@ -32,6 +35,8 @@ class AppConfig:
     volume: float = 0.7
     muted: bool = False
     sit_only_mode: bool = False
+    dance_enabled: bool = True
+    dance_volume_threshold: int = DEFAULT_DANCE_VOLUME_THRESHOLD
     autostart: bool = False
     zone_full_screen: bool = False
     zone_left_enabled: bool = True
@@ -47,6 +52,10 @@ class AppConfig:
         self.volume = round(clamp(self.volume, MIN_VOLUME, MAX_VOLUME), 2)
         self.muted = bool(self.muted)
         self.sit_only_mode = bool(self.sit_only_mode)
+        self.dance_enabled = bool(self.dance_enabled)
+        self.dance_volume_threshold = int(
+            round(clamp(self.dance_volume_threshold, MIN_DANCE_VOLUME_THRESHOLD, MAX_DANCE_VOLUME_THRESHOLD))
+        )
         self.autostart = bool(self.autostart)
         self.zone_full_screen = bool(self.zone_full_screen)
         self.zone_left_enabled = bool(self.zone_left_enabled)
@@ -87,6 +96,8 @@ class AppConfig:
             "volume",
             "muted",
             "sit_only_mode",
+            "dance_enabled",
+            "dance_volume_threshold",
             "autostart",
             "zone_full_screen",
             "zone_left_enabled",

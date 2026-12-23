@@ -23,6 +23,8 @@ def test_settings_dialog_emits_updated_config(qtbot) -> None:
 
     dlg.autostart_checkbox.setChecked(True)
     assert received[-1].autostart is True
+    dlg.autostart_checkbox.setChecked(False)
+    assert received[-1].autostart is False
 
     dlg.mute_button.setChecked(True)
     assert received[-1].muted is True
@@ -49,3 +51,25 @@ def test_settings_dialog_emits_updated_config(qtbot) -> None:
     dlg.zone_edit_toggled.connect(edit_events.append)
     dlg.zone_edit_button.setChecked(True)
     assert edit_events == [True]
+
+    # Clicking gear button switches in-window view to Advanced Behavior Settings
+    dlg.advanced_behavior_button.click()
+    assert dlg.page_stack.currentWidget() is dlg.advanced_behavior_page
+    assert dlg.title_bar.title_label.text() == "Advanced Behavior Settings"
+    assert dlg.zone_edit_button.isChecked() is False
+
+    # Dance volume threshold slider and Allow dancing checkbox emit updated config
+    assert dlg.dance_enabled_checkbox.isChecked() is True
+    assert dlg.dance_threshold_slider.value() == 35
+    dlg.dance_threshold_slider.setValue(55)
+    assert received[-1].dance_volume_threshold == 55
+    assert dlg.dance_threshold_value_label.text() == "55%"
+
+    dlg.dance_enabled_checkbox.setChecked(False)
+    assert received[-1].dance_enabled is False
+    assert dlg.dance_threshold_slider.isEnabled() is False
+
+    # Back button returns to main settings page inside the same window
+    dlg.back_button.click()
+    assert dlg.page_stack.currentWidget() is dlg.main_page
+    assert dlg.title_bar.title_label.text() == "Miku Desktop.exe"

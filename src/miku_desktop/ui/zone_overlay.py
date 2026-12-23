@@ -277,6 +277,8 @@ class ZoneOverlayManager(QObject):
             volume=self._config.volume,
             muted=self._config.muted,
             sit_only_mode=self._config.sit_only_mode,
+            dance_enabled=self._config.dance_enabled,
+            dance_volume_threshold=self._config.dance_volume_threshold,
             autostart=self._config.autostart,
             zone_full_screen=False,  # AppConfig.__post_init__ auto-enables if overlapping!
             zone_left_enabled=self._config.zone_left_enabled,

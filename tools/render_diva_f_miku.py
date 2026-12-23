@@ -25,10 +25,12 @@ from vmd_loader import VmdMotion, mmd_quat_to_blender_world
 TEX_DIR = ROOT_DIR / "raw_models" / "extracted"
 FBX_PATH = TEX_DIR / "Hatsune Miku (project diva f ).fbx"
 WALK_VMD_PATH = ROOT_DIR / "raw_models" / "motions" / "walk.vmd"
+DANCE_VMD_PATH = ROOT_DIR / "raw_models" / "motions" / "dance_miku.vmd"
 OUT_DIR = ROOT_DIR / "assets" / "sprites"
 TMP_DIR = OUT_DIR / "_tmp_3d"
 
 _WALK_VMD_CACHE: dict[str, object] = {}
+_DANCE_VMD_CACHE: dict[str, object] = {}
 
 FRAME_SIZE = 512
 DISPLAY_SIZE = 220
@@ -322,6 +324,122 @@ def _solve_leg_ik(dy_fwd: float, dz_lift: float, hip_drop: float, ctx: dict[str,
     return thigh_pitch, knee_bend
 
 
+def _make_orthonormal_frame(primary: mathutils.Vector, hint: mathutils.Vector) -> mathutils.Matrix:
+    """Build a 3x3 right-handed basis matrix whose Z column aligns with `primary` and Y aligns near `hint`."""
+    z = primary.normalized()
+    x = hint.cross(z)
+    if x.length < 1e-6:
+        x = mathutils.Vector((1.0, 0.0, 0.0)).cross(z)
+    x.normalize()
+    y = z.cross(x).normalized()
+    return mathutils.Matrix((x, y, z)).transposed()
+
+
+def _set_bone_world_rotation(arm: bpy.types.Object, bone_name: str, target_world_rot: mathutils.Matrix) -> None:
+    """Set pose bone rotation so its evaluated world orientation matches `target_world_rot` exactly."""
+    pb = arm.pose.bones.get(bone_name)
+    if pb is None:
+        return
+    m_arm = arm.matrix_world.to_3x3().normalized()
+    if pb.parent is not None:
+        r_parent_pose = pb.parent.matrix.to_3x3().normalized()
+        r_parent_rest = pb.parent.bone.matrix_local.to_3x3().normalized()
+        r_rest_rel = r_parent_rest.transposed() @ pb.bone.matrix_local.to_3x3().normalized()
+        r_base_world = m_arm @ r_parent_pose @ r_rest_rel
+    else:
+        r_base_world = m_arm @ pb.bone.matrix_local.to_3x3().normalized()
+    r_local = r_base_world.transposed() @ target_world_rot
+    pb.rotation_mode = "QUATERNION"
+    pb.rotation_quaternion = r_local.to_quaternion()
+
+
+def _get_dance_leg_ik_cache(arm: bpy.types.Object) -> dict[str, dict[str, object]]:
+    """Cache exact rest-pose 3D leg lengths, orientations, and fixed floor targets."""
+    if not _DANCE_VMD_CACHE:
+        # Measure in strict rest pose (caller must ensure armature is reset or use rest bone data)
+        m_arm_rot = arm.matrix_world.to_3x3().normalized()
+        # Use rest-pose armature world transform (at BASE_ARM_LOC, zero rotation)
+        saved_loc = arm.location.copy()
+        saved_rot = arm.rotation_euler.copy()
+        arm.location = BASE_ARM_LOC.copy()
+        arm.rotation_euler = (0.0, 0.0, 0.0)
+        bpy.context.view_layer.update()
+
+        legs: dict[str, dict[str, object]] = {}
+        for side, thigh_bn, knee_bn, ank_bn, sign in [
+            ("L", "左足", "左ひざ", "左足首", 1.0),
+            ("R", "右足", "右ひざ", "右足首", -1.0),
+        ]:
+            hp = arm.matrix_world @ arm.data.bones[thigh_bn].head_local
+            kp = arm.matrix_world @ arm.data.bones[knee_bn].head_local
+            ap = arm.matrix_world @ arm.data.bones[ank_bn].head_local
+            legs[side] = {
+                "thigh_bn": thigh_bn,
+                "knee_bn": knee_bn,
+                "ank_bn": ank_bn,
+                "l1": (kp - hp).length,
+                "l2": (ap - kp).length,
+                "d1_rest": (kp - hp).normalized(),
+                "d2_rest": (ap - kp).normalized(),
+                "r_thigh_rest": m_arm_rot @ arm.data.bones[thigh_bn].matrix_local.to_3x3().normalized(),
+                "r_knee_rest": m_arm_rot @ arm.data.bones[knee_bn].matrix_local.to_3x3().normalized(),
+                "r_ank_rest": m_arm_rot @ arm.data.bones[ank_bn].matrix_local.to_3x3().normalized(),
+                "foot_target": mathutils.Vector((ap.x + sign * 0.085, ap.y, ap.z)),
+                "toe_yaw": sign * 2.0,
+            }
+        arm.location = saved_loc
+        arm.rotation_euler = saved_rot
+        bpy.context.view_layer.update()
+        _DANCE_VMD_CACHE["legs"] = legs
+    return _DANCE_VMD_CACHE["legs"]  # type: ignore[return-value]
+
+
+def _solve_exact_3d_leg_ik(arm: bpy.types.Object, side: str, pole_x: float = 0.0) -> None:
+    """Exact 3D 2-bone IK pinning ankle & flat foot to a stationary world floor position (0.0 mm drift)."""
+    info = _get_dance_leg_ik_cache(arm)[side]
+    bpy.context.view_layer.update()
+    thigh_bn = str(info["thigh_bn"])
+    knee_bn = str(info["knee_bn"])
+    ank_bn = str(info["ank_bn"])
+    l1 = float(info["l1"])
+    l2 = float(info["l2"])
+    p_foot: mathutils.Vector = info["foot_target"]  # type: ignore[assignment]
+    d1_rest: mathutils.Vector = info["d1_rest"]  # type: ignore[assignment]
+    d2_rest: mathutils.Vector = info["d2_rest"]  # type: ignore[assignment]
+    r_thigh_rest: mathutils.Matrix = info["r_thigh_rest"]  # type: ignore[assignment]
+    r_knee_rest: mathutils.Matrix = info["r_knee_rest"]  # type: ignore[assignment]
+    r_ank_rest: mathutils.Matrix = info["r_ank_rest"]  # type: ignore[assignment]
+    toe_yaw = float(info["toe_yaw"])
+
+    p_hip = arm.matrix_world @ arm.pose.bones[thigh_bn].head
+    v = p_foot - p_hip
+    d = min(l1 + l2 - 0.002, max(abs(l1 - l2) + 0.005, v.length))
+    u = v.normalized()
+    pole = mathutils.Vector((pole_x, -1.0, 0.0)).normalized()
+    w = (pole - u * pole.dot(u)).normalized()
+
+    a = (l1 * l1 - l2 * l2 + d * d) / (2.0 * d)
+    h = math.sqrt(max(0.0, l1 * l1 - a * a))
+    p_knee = p_hip + u * a + w * h
+
+    d1_want = (p_knee - p_hip).normalized()
+    d2_want = (p_foot - p_knee).normalized()
+    fwd_rest = mathutils.Vector((0.0, -1.0, 0.0))
+
+    f1_rest = _make_orthonormal_frame(d1_rest, fwd_rest)
+    f1_want = _make_orthonormal_frame(d1_want, w)
+    _set_bone_world_rotation(arm, thigh_bn, (f1_want @ f1_rest.transposed()) @ r_thigh_rest)
+
+    bpy.context.view_layer.update()
+    f2_rest = _make_orthonormal_frame(d2_rest, fwd_rest)
+    f2_want = _make_orthonormal_frame(d2_want, w)
+    _set_bone_world_rotation(arm, knee_bn, (f2_want @ f2_rest.transposed()) @ r_knee_rest)
+
+    bpy.context.view_layer.update()
+    toe_rot = mathutils.Euler((0.0, 0.0, math.radians(toe_yaw)), "XYZ").to_matrix()
+    _set_bone_world_rotation(arm, ank_bn, toe_rot @ r_ank_rest)
+
+
 def _apply_vmd_quat(arm: bpy.types.Object, bone_name: str, q_mmd: tuple[float, float, float, float], damp: float = 1.0) -> None:
     pb = arm.pose.bones.get(bone_name)
     if pb is None:
@@ -334,6 +452,46 @@ def _apply_vmd_quat(arm: bpy.types.Object, bone_name: str, q_mmd: tuple[float, f
     local_rot = m_bone.transposed() @ w_rot @ m_bone
     pb.rotation_mode = "QUATERNION"
     pb.rotation_quaternion = local_rot.to_quaternion()
+
+
+def _get_dance_vmd_ctx(arm: bpy.types.Object) -> dict[str, object] | None:
+    if not DANCE_VMD_PATH.exists():
+        return None
+    if not _DANCE_VMD_CACHE:
+        vmd = VmdMotion.load(DANCE_VMD_PATH)
+        bpy.context.view_layer.update()
+        l_hip = arm.matrix_world @ arm.data.bones["左足"].head_local
+        l_ank = arm.matrix_world @ arm.data.bones["左足首"].head_local
+        span = float(max(k.frame for ks in vmd.tracks.values() for k in ks))
+        _DANCE_VMD_CACHE.update(
+            {
+                "vmd": vmd,
+                "leg_len": (l_hip - l_ank).length,
+                "span": max(1.0, span),
+            }
+        )
+    return _DANCE_VMD_CACHE
+
+
+def _sample_vmd_loop_quat(vmd: VmdMotion, bone_name: str, u: float, span: float) -> mathutils.Quaternion:
+    """Sample a seamlessly periodic Blender-world quaternion over [0, span]."""
+    q = mathutils.Quaternion(mmd_quat_to_blender_world(vmd.sample(bone_name, u * span)[1]))
+    q0 = mathutils.Quaternion(mmd_quat_to_blender_world(vmd.sample(bone_name, 0.0)[1]))
+    q1 = mathutils.Quaternion(mmd_quat_to_blender_world(vmd.sample(bone_name, span)[1]))
+    q_err = q1.inverted() @ q0
+    return q @ mathutils.Quaternion((1.0, 0.0, 0.0, 0.0)).slerp(q_err, u)
+
+
+def _apply_world_quat(arm: bpy.types.Object, bone_name: str, w_quat: mathutils.Quaternion, damp: float = 1.0) -> None:
+    pb = arm.pose.bones.get(bone_name)
+    if pb is None:
+        return
+    if damp != 1.0:
+        w_quat = mathutils.Quaternion((1.0, 0.0, 0.0, 0.0)).slerp(w_quat, damp)
+    w_rot = w_quat.to_matrix()
+    m_bone = pb.bone.matrix_local.to_3x3()
+    pb.rotation_mode = "QUATERNION"
+    pb.rotation_quaternion = (m_bone.transposed() @ w_rot @ m_bone).to_quaternion()
 
 
 def _smoothstep(t: float) -> float:
@@ -593,23 +751,94 @@ def apply_pose(arm: bpy.types.Object, leek: bpy.types.Object, anim: str, idx: in
         apply_hair_gravity(arm, head_rx=head_rx, head_ry=head_ry - 3.0, sway_deg=s * 2.5)
 
     elif anim == "dance_miku":
-        # Iconic "I'm thinking Miku, Miku, oo-ee-oo" left-right sway dance with gravity-anchored hair!
-        s = math.sin(phase)
-        bounce = abs(math.cos(phase))
-        set_world_offset(arm, s * 0.14, 0.0, bounce * 0.06)
-        torso_ry = s * 12.0
-        head_ry = -s * 14.0
-        rot_world(arm, "上半身", -3, torso_ry, s * 6.0)
-        rot_world(arm, "頭", -3, head_ry, -s * 5.0)
-        rot_world(arm, "左腕", -24, -8 + s * 24, -12)
-        rot_world(arm, "左ひじ", -38, -18 + s * 16, -20)
-        rot_world(arm, "右腕", -24, 8 + s * 24, 12)
-        rot_world(arm, "右ひじ", -38, 18 + s * 16, 20)
-        rot_world(arm, "左足", -8 * bounce, s * 6, 0)
-        rot_world(arm, "左ひざ", 14 * bounce, 0, 0)
-        rot_world(arm, "右足", -8 * bounce, s * 6, 0)
-        rot_world(arm, "右ひざ", 14 * bounce, 0, 0)
-        apply_hair_gravity(arm, head_rx=-6.0, head_ry=torso_ry + head_ry, sway_deg=-s * 4.5, lift_deg=3.0 * bounce)
+        # Traveling-wave "Miku" by Anamanaguchi dance (matched to angai313-miku.gif & lyric video):
+        # Moderate hip sway, rhythmic 2x-frequency knee bends with zero-drift 3D foot-pinning IK,
+        # phase-lagged fluid S-wave rippling upward through hips -> torso -> gentle head tilt -> twintails,
+        # with hands tucked neatly behind her lower back.
+        theta = phase
+
+        # 1. Hips lead the horizontal wave (moderate amplitude) + 2x rhythmic knee-bend dip
+        hip_s = math.cos(theta)
+        hip_x = 0.055 * hip_s
+        dip = 0.5 * (1.0 - math.cos(2.0 * theta))  # 0 at tall extremes (0/pi), 1 at knee-dip groove (pi/2, 3pi/2)
+        hip_drop = -0.040 - 0.070 * dip
+        set_world_offset(arm, hip_x, 0.0, hip_drop)
+
+        # 2. Pelvis tilt & gentle twist compensate equal leg lengths as hips shift side-to-side
+        #    (lifting the hip on the shifted side + slight yaw keeps both legs balanced and parallel!)
+        pelvis_w = math.cos(theta - 0.15)
+        rot_world(arm, "下半身", 3.0 * dip, -pelvis_w * 7.0, pelvis_w * 8.5)
+
+        # 3. Exact 3D 2-bone leg IK: feet stay 100% locked at natural hip-width;
+        #    knee poles point straight forward / gently inward so legs never splay outward!
+        _solve_exact_3d_leg_ik(arm, "L", pole_x=-0.10 - 0.06 * dip)
+        _solve_exact_3d_leg_ik(arm, "R", pole_x=0.10 + 0.06 * dip)
+
+        # 3b. Flare front & side skirt panels smoothly over thighs so knees/thighs never clip through the skirt
+        sk_front = -(14.0 + 18.0 * dip)
+        sk_side = 8.0 + 6.0 * dip
+        for sk_bn, fx, fy in [
+            ("スカート_12_0", 1.00, 0.00),
+            ("スカート_11_0", 1.00, 0.35),
+            ("スカート_13_0", 1.00, -0.35),
+            ("スカート_10_0", 0.95, 0.70),
+            ("スカート_14_0", 0.95, -0.70),
+            ("スカート_9_0", 0.75, 0.95),
+            ("スカート_15_0", 0.75, -0.95),
+            ("スカート_8_0", 0.35, 1.00),
+            ("スカート_0_0", 0.35, -1.00),
+        ]:
+            rot_world(arm, sk_bn, sk_front * fx, sk_side * fy, 0.0)
+
+        # 4. Torso wave (lags ~60-85 deg behind hips -> smooth wave traveling upward)
+        torso1_w = math.cos(theta - 1.05)
+        torso2_w = math.cos(theta - 1.45)
+        up_ry = -torso1_w * 9.0
+        up2_ry = -torso2_w * 5.5
+        up_rx = 5.0 * dip - 1.5
+        rot_world(arm, "上半身", up_rx, up_ry, -torso1_w * 4.5)
+        rot_world(arm, "上半身2", 2.2 * dip, up2_ry, -torso2_w * 2.5)
+
+        # 5. Gentle head wave (halved amplitude: subtle left/right tilt + light nod + slight turn)
+        head_w = math.cos(theta - 1.75)
+        neck_ry = -head_w * 2.2
+        head_ry = -head_w * 6.0
+        head_rx = 3.5 * dip - 1.5
+        head_rz = head_w * 3.0
+        rot_world(arm, "首", 1.1 * dip, neck_ry, 0.0)
+        rot_world(arm, "頭", head_rx, head_ry, head_rz)
+
+        # 6. Hands tucked neatly behind lower back with subtle shoulder groove
+        rot_world(arm, "左肩", 2.5 * dip, 6.0 + torso2_w * 2.0, 12.0)
+        rot_world(arm, "右肩", 2.5 * dip, -6.0 + torso2_w * 2.0, -12.0)
+        rot_world(arm, "左腕", -10.0, 32.0, 22.0)
+        rot_world(arm, "右腕", -10.0, -32.0, -22.0)
+        rot_world(arm, "左ひじ", 18.0, 14.0, 72.0)
+        rot_world(arm, "右ひじ", 18.0, -14.0, -72.0)
+
+        # 7. Progressive wave-lagged gravity-anchored twintails & tie
+        acc_head_ry = up_ry + up2_ry + neck_ry + head_ry
+        acc_head_rx = up_rx + 1.1 * dip + head_rx
+        comp_x = -(acc_head_rx - 3.0) * 0.75
+        comp_y = -acc_head_ry * 0.80
+        lift = min(5.0, 2.8 * dip + 1.0)
+        w1 = -math.cos(theta - 2.05) * 4.2
+        w2 = -math.cos(theta - 2.35) * 3.6
+        w3 = -math.cos(theta - 2.65) * 2.4
+        w4 = -math.cos(theta - 2.95) * 1.4
+
+        rot_world(arm, "左髪１", comp_x + lift * 0.25, comp_y + w1 - lift * 0.30, 0)
+        rot_world(arm, "左髪２", lift * 0.15, w2 - lift * 0.20, 0)
+        rot_world(arm, "左髪３", 0, w3, 0)
+        rot_world(arm, "左髪４", 0, w4, 0)
+
+        rot_world(arm, "右髪１", comp_x + lift * 0.25, comp_y + w1 + lift * 0.30, 0)
+        rot_world(arm, "右髪２", lift * 0.15, w2 + lift * 0.20, 0)
+        rot_world(arm, "右髪３", 0, w3, 0)
+        rot_world(arm, "右髪４", 0, w4, 0)
+
+        rot_world(arm, "tie1", lift * 0.2, w1 * 0.55, 0)
+        rot_world(arm, "tie2", lift * 0.1, w2 * 0.70, 0)
 
     elif anim == "special_leek":
         s = math.sin(phase)
@@ -735,25 +964,40 @@ def main() -> None:
         ("jump_to_window", 4, 14, False, {}),
         ("jump_off_window", 4, 14, False, {}),
         ("greet", 8, 14, False, {}),
-        ("dance_miku", 12, 16, True, {}),
+        ("dance_miku", 16, 13, True, {}),
         ("special_leek", 8, 14, True, {}),
         ("sleep", 6, 6, True, {}),
         ("track_mouse", 15, 24, False, {"grid_cols": 5, "grid_rows": 3}),
         ("track_mouse_sit", 15, 24, False, {"grid_cols": 5, "grid_rows": 3}),
     ]
 
-    manifest = {
-        "frame_width": FRAME_SIZE,
-        "frame_height": FRAME_SIZE,
-        "display_width": DISPLAY_SIZE,
-        "display_height": DISPLAY_SIZE,
-        "head_anchor": [0.5, 0.22],
-        "sit_head_anchor": [0.5, 0.34],
-        "sit_hips_ratio": 0.67,
-        "animations": {},
-    }
+    # Optional CLI filter: `-- --only dance_miku` renders only selected animation(s)
+    only_anims: set[str] | None = None
+    if "--" in sys.argv:
+        extra_args = sys.argv[sys.argv.index("--") + 1 :]
+        if "--only" in extra_args:
+            idx_only = extra_args.index("--only")
+            only_anims = set(extra_args[idx_only + 1 :])
+
+    manifest_path = OUT_DIR / "animations.json"
+    if only_anims and manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest.setdefault("animations", {})
+    else:
+        manifest = {
+            "frame_width": FRAME_SIZE,
+            "frame_height": FRAME_SIZE,
+            "display_width": DISPLAY_SIZE,
+            "display_height": DISPLAY_SIZE,
+            "head_anchor": [0.5, 0.22],
+            "sit_head_anchor": [0.5, 0.34],
+            "sit_hips_ratio": 0.67,
+            "animations": {},
+        }
 
     for anim_name, count, fps, loop, extra in specs:
+        if only_anims and anim_name not in only_anims:
+            continue
         # Reuse sit_taskbar sheet for sit_window to save render time & RAM!
         if anim_name == "sit_window":
             manifest["animations"][anim_name] = {

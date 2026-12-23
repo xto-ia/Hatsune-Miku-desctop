@@ -74,6 +74,7 @@ class MikuFSM:
         miku_width: int = 160,
         miku_height: int = 160,
         sit_only_mode: bool = False,
+        dance_enabled: bool = True,
         window_jump_chance: float = 0.14,
         sit_hips_ratio: float = 1.0,
         zones: ZoneSettings | None = None,
@@ -83,6 +84,7 @@ class MikuFSM:
         self.miku_width = miku_width
         self.miku_height = miku_height
         self.sit_only_mode = sit_only_mode
+        self.dance_enabled = bool(dance_enabled)
         self.window_jump_chance = window_jump_chance
         self.sit_hips_ratio = max(0.3, min(1.0, float(sit_hips_ratio)))
         self.zones: ZoneSettings = zones or ZoneSettings(full_screen=True)
@@ -117,6 +119,9 @@ class MikuFSM:
 
         # Option A 5x3 mouse look tracker
         self.mouse_tracker = MouseLookTracker()
+
+        # Real-time background music detection flag (driven by WASAPI loopback monitor)
+        self._music_playing: bool = False
 
     @property
     def x(self) -> float:
@@ -162,6 +167,8 @@ class MikuFSM:
         """True when Miku should stay HWND_TOPMOST; False when bound behind other windows on target_window."""
         if self.target_window_hwnd is not None and self.state in (
             MikuState.SIT_WINDOW,
+            MikuState.STAND_UP,
+            MikuState.DANCE_MIKU,
             MikuState.TRACK_MOUSE_SIT,
             MikuState.TRACK_MOUSE,
             MikuState.GREET,
@@ -189,18 +196,133 @@ class MikuFSM:
 
     def set_sit_only_mode(self, enabled: bool) -> None:
         self.sit_only_mode = bool(enabled)
-        if self.sit_only_mode and self.state in (
-            MikuState.WALK,
-            MikuState.TURN_TO_WALK,
-            MikuState.DANCE_MIKU,
-            MikuState.SPECIAL_LEEK,
+        if self.sit_only_mode:
+            if self._queued_state == MikuState.DANCE_MIKU:
+                self._queued_state = None
+            if self.state in (
+                MikuState.WALK,
+                MikuState.TURN_TO_WALK,
+                MikuState.STAND_UP,
+                MikuState.DANCE_MIKU,
+                MikuState.SPECIAL_LEEK,
+                MikuState.JUMP_TO_WINDOW,
+            ):
+                if self.target_window_hwnd is not None:
+                    self._enter_state(MikuState.SIT_WINDOW)
+                else:
+                    self._queued_state = MikuState.SIT_TASKBAR
+                    self._enter_state(MikuState.SIT_DOWN)
+
+    def set_dance_enabled(self, enabled: bool) -> TickEvents:
+        """Enable or disable dancing entirely; immediately stops dancing when disabled."""
+        events = TickEvents()
+        self.dance_enabled = bool(enabled)
+        if not self.dance_enabled:
+            if self._queued_state == MikuState.DANCE_MIKU:
+                self._queued_state = (
+                    MikuState.SIT_WINDOW if self.target_window_hwnd is not None else MikuState.IDLE
+                )
+            if self.state == MikuState.DANCE_MIKU:
+                target = MikuState.SIT_WINDOW if self.target_window_hwnd is not None else MikuState.IDLE
+                changed, zch = self._enter_state(target)
+                events.state_changed |= changed
+                events.zorder_changed |= zch
+        elif self._music_playing and not self.sit_only_mode:
+            self._try_start_music_dance(events)
+        return events
+
+    def set_music_playing(self, playing: bool) -> TickEvents:
+        """React to background music playback state (start/stop dancing)."""
+        events = TickEvents()
+        playing = bool(playing)
+        self._music_playing = playing
+
+        if not playing:
+            if self._queued_state == MikuState.DANCE_MIKU:
+                self._queued_state = (
+                    MikuState.SIT_WINDOW if self.target_window_hwnd is not None else MikuState.IDLE
+                )
+            if self.state == MikuState.DANCE_MIKU:
+                target = MikuState.SIT_WINDOW if self.target_window_hwnd is not None else MikuState.IDLE
+                changed, zch = self._enter_state(target)
+                events.state_changed |= changed
+                events.zorder_changed |= zch
+            return events
+
+        if self.dance_enabled and not self.sit_only_mode:
+            self._try_start_music_dance(events)
+        return events
+
+    def _try_start_music_dance(self, events: TickEvents) -> None:
+        """Start (or smoothly stand up into) DANCE_MIKU when music is playing and allowed."""
+        if not self._music_playing or not self.dance_enabled or self.sit_only_mode:
+            return
+        if self.state == MikuState.DANCE_MIKU or self._queued_state == MikuState.DANCE_MIKU:
+            return
+        if self.state in (
+            MikuState.DRAG,
+            MikuState.FALL,
+            MikuState.LAND,
             MikuState.JUMP_TO_WINDOW,
+            MikuState.JUMP_OFF_WINDOW,
+            MikuState.HIDDEN_FULLSCREEN,
+            MikuState.GREET,
         ):
-            if self.target_window_hwnd is not None:
-                self._enter_state(MikuState.SIT_WINDOW)
+            return
+
+        # Sitting on a window: stand up on it if headroom allows, else jump down to taskbar first
+        if self.target_window_hwnd is not None and self.state in (
+            MikuState.SIT_WINDOW,
+            MikuState.TRACK_MOUSE_SIT,
+        ):
+            if self._can_stand_on_target_window:
+                self._queued_state = MikuState.DANCE_MIKU
+                changed, zch = self._enter_state(MikuState.STAND_UP)
+                events.state_changed |= changed
+                events.zorder_changed |= zch
             else:
-                self._queued_state = MikuState.SIT_TASKBAR
-                self._enter_state(MikuState.SIT_DOWN)
+                self._trigger_jump_off(events)
+            return
+
+        # Sleeping on taskbar -> wake up -> stand up -> dance
+        if self.state in (MikuState.SLEEP, MikuState.FALL_ASLEEP):
+            self._queued_state = MikuState.DANCE_MIKU
+            changed, zch = self._enter_state(MikuState.WAKE_UP)
+            events.state_changed |= changed
+            events.zorder_changed |= zch
+            return
+        if self.state == MikuState.WAKE_UP:
+            self._queued_state = MikuState.DANCE_MIKU
+            return
+
+        # Sitting on taskbar -> stand up -> dance
+        if self.state in (MikuState.SIT_TASKBAR, MikuState.TRACK_MOUSE_SIT, MikuState.SIT_DOWN):
+            self._queued_state = MikuState.DANCE_MIKU
+            changed, zch = self._enter_state(MikuState.STAND_UP)
+            events.state_changed |= changed
+            events.zorder_changed |= zch
+            return
+        if self.state == MikuState.STAND_UP:
+            self._queued_state = MikuState.DANCE_MIKU
+            return
+
+        # Walking -> stop walking cleanly -> dance
+        if self.state in (MikuState.WALK, MikuState.TURN_TO_WALK):
+            self._returning_to_zone = False
+            self._queued_state = MikuState.DANCE_MIKU
+            changed, zch = self._enter_state(MikuState.STOP_WALK)
+            events.state_changed |= changed
+            events.zorder_changed |= zch
+            return
+        if self.state == MikuState.STOP_WALK:
+            self._queued_state = MikuState.DANCE_MIKU
+            return
+
+        # Standing idle / mouse tracking -> dance immediately
+        self._queued_state = None
+        changed, zch = self._enter_state(MikuState.DANCE_MIKU)
+        events.state_changed |= changed
+        events.zorder_changed |= zch
 
     def _enter_state(self, new_state: MikuState, duration: float | None = None) -> tuple[bool, bool]:
         """Transition to new_state and return (state_changed, zorder_changed)."""
@@ -210,6 +332,8 @@ class MikuFSM:
 
         if new_state != MikuState.SIT_WINDOW:
             if new_state not in (
+                MikuState.STAND_UP,
+                MikuState.DANCE_MIKU,
                 MikuState.TRACK_MOUSE,
                 MikuState.TRACK_MOUSE_SIT,
                 MikuState.GREET,
@@ -551,6 +675,8 @@ class MikuFSM:
         # 1. If attached to a window, validate window state & sync position
         if self.target_window_hwnd is not None and self.state in (
             MikuState.SIT_WINDOW,
+            MikuState.STAND_UP,
+            MikuState.DANCE_MIKU,
             MikuState.TRACK_MOUSE,
             MikuState.TRACK_MOUSE_SIT,
             MikuState.GREET,
@@ -569,7 +695,12 @@ class MikuFSM:
 
             self._can_stand_on_target_window = can_stand_on_window(win, self.miku_height, work_area)
             # If window moved up so there's room to sit but NOT to stand -> sit down instead of clipping!
-            if not self._can_stand_on_target_window and self.state in (MikuState.TRACK_MOUSE, MikuState.GREET):
+            if not self._can_stand_on_target_window and self.state in (
+                MikuState.TRACK_MOUSE,
+                MikuState.GREET,
+                MikuState.STAND_UP,
+                MikuState.DANCE_MIKU,
+            ):
                 changed, zch = self._enter_state(MikuState.SIT_WINDOW)
                 events.state_changed |= changed
                 events.zorder_changed |= zch
@@ -627,6 +758,12 @@ class MikuFSM:
                     events.state_changed |= changed
                     events.zorder_changed |= zch
             return events
+
+        # 3b. If music is currently playing (and dancing is allowed & not in DND), start dancing from any calm state
+        if self._music_playing and self.dance_enabled and not self.sit_only_mode and self.state != MikuState.DANCE_MIKU:
+            self._try_start_music_dance(events)
+            if events.state_changed:
+                return events
 
         # 4. Mouse proximity tracking (Option A look-grid: seated when sitting, standing when idle)
         if cursor_pos is not None and self.state in (
@@ -764,6 +901,8 @@ class MikuFSM:
                 if nxt in (MikuState.SIT_TASKBAR, MikuState.SLEEP):
                     self._queued_state = nxt
                     changed, zch = self._enter_state(MikuState.SIT_DOWN)
+                elif nxt == MikuState.DANCE_MIKU and self._music_playing and self.dance_enabled and not self.sit_only_mode:
+                    changed, zch = self._enter_state(MikuState.DANCE_MIKU)
                 else:
                     changed, zch = self._enter_state(MikuState.IDLE)
                 events.state_changed |= changed
@@ -784,6 +923,10 @@ class MikuFSM:
                 if nxt == MikuState.WALK:
                     self._queued_state = MikuState.WALK
                     changed, zch = self._enter_state(MikuState.TURN_TO_WALK)
+                elif nxt == MikuState.DANCE_MIKU and self._music_playing and self.dance_enabled and not self.sit_only_mode:
+                    changed, zch = self._enter_state(MikuState.DANCE_MIKU)
+                elif self.target_window_hwnd is not None:
+                    changed, zch = self._enter_state(MikuState.SIT_WINDOW)
                 else:
                     changed, zch = self._enter_state(MikuState.IDLE)
                 events.state_changed |= changed
@@ -796,13 +939,16 @@ class MikuFSM:
             elif self.state == MikuState.WAKE_UP:
                 nxt = self._queued_state or MikuState.SIT_TASKBAR
                 self._queued_state = None
-                if nxt in (MikuState.IDLE, MikuState.WALK):
+                if nxt in (MikuState.IDLE, MikuState.WALK, MikuState.DANCE_MIKU):
                     self._queued_state = nxt
                     changed, zch = self._enter_state(MikuState.STAND_UP)
                 else:
                     changed, zch = self._enter_state(MikuState.SIT_TASKBAR)
                 events.state_changed |= changed
                 events.zorder_changed |= zch
+            elif self.state == MikuState.DANCE_MIKU and self._music_playing and self.dance_enabled and not self.sit_only_mode:
+                self.state_timer = self._default_duration(MikuState.DANCE_MIKU)
+                self._state_duration = self.state_timer
             elif self.state == MikuState.LAND:
                 if self.sit_only_mode:
                     self._route_smooth_transition(MikuState.SIT_TASKBAR, events)

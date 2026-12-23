@@ -212,3 +212,88 @@ def test_smooth_intermediate_transition_chains(work_area: Rect) -> None:
     assert fsm.state == MikuState.STAND_UP
     fsm.update(0.5, work_area, [])
     assert fsm.state == MikuState.IDLE
+
+
+def test_music_dance_stands_up_from_sit_and_stops_immediately(work_area: Rect) -> None:
+    fsm = MikuFSM(x=200, y=work_area.bottom - 134, miku_width=200, miku_height=200, sit_hips_ratio=0.67, rng=random.Random(2))
+    fsm._enter_state(MikuState.SIT_TASKBAR)
+
+    # Music starts while sitting -> must stand up first, then dance
+    ev = fsm.set_music_playing(True)
+    assert ev.state_changed is True
+    assert fsm.state == MikuState.STAND_UP
+
+    fsm.update(0.5, work_area, [])
+    assert fsm.state == MikuState.DANCE_MIKU
+
+    # Continues dancing even past default timer while music is playing
+    fsm.update(10.0, work_area, [])
+    assert fsm.state == MikuState.DANCE_MIKU
+
+    # Music stops -> immediately stops dancing
+    ev_stop = fsm.set_music_playing(False)
+    assert ev_stop.state_changed is True
+    assert fsm.state == MikuState.IDLE
+
+
+def test_music_dance_wakes_up_and_stands_from_sleep(work_area: Rect) -> None:
+    fsm = MikuFSM(x=200, y=work_area.bottom - 134, miku_width=200, miku_height=200, sit_hips_ratio=0.67, rng=random.Random(3))
+    fsm._enter_state(MikuState.SLEEP)
+
+    fsm.set_music_playing(True)
+    assert fsm.state == MikuState.WAKE_UP
+    fsm.update(0.6, work_area, [])
+    assert fsm.state == MikuState.STAND_UP
+    fsm.update(0.5, work_area, [])
+    assert fsm.state == MikuState.DANCE_MIKU
+
+
+def test_music_dance_blocked_in_do_not_disturb_mode(work_area: Rect) -> None:
+    fsm = MikuFSM(x=200, y=work_area.bottom - 134, miku_width=200, miku_height=200, sit_only_mode=True, rng=random.Random(4))
+    fsm._enter_state(MikuState.SIT_TASKBAR)
+
+    fsm.set_music_playing(True)
+    for _ in range(20):
+        fsm.update(0.2, work_area, [])
+        assert fsm.state != MikuState.DANCE_MIKU
+        assert fsm.state != MikuState.STAND_UP
+
+
+def test_music_dance_on_window_stands_up_and_resits_on_stop(work_area: Rect) -> None:
+    win = WindowSnapshot(hwnd=77, title="Player", rect=Rect(300, 420, 1000, 900))
+    fsm = MikuFSM(x=500, y=420 - 134, miku_width=200, miku_height=200, sit_hips_ratio=0.67, rng=random.Random(5))
+    fsm._attach_to_window(win, work_area)
+    fsm._enter_state(MikuState.SIT_WINDOW)
+
+    fsm.set_music_playing(True)
+    assert fsm.state == MikuState.STAND_UP
+    assert fsm.target_window_hwnd == 77
+
+    fsm.update(0.5, work_area, [win])
+    assert fsm.state == MikuState.DANCE_MIKU
+    assert fsm.target_window_hwnd == 77
+
+    fsm.set_music_playing(False)
+    assert fsm.state == MikuState.SIT_WINDOW
+    assert fsm.target_window_hwnd == 77
+
+
+def test_music_dance_disabled_blocks_and_stops_dancing(work_area: Rect) -> None:
+    fsm = MikuFSM(
+        x=200,
+        y=work_area.bottom - 200,
+        miku_width=200,
+        miku_height=200,
+        dance_enabled=False,
+        rng=random.Random(6),
+    )
+    fsm.set_music_playing(True)
+    for _ in range(10):
+        fsm.update(0.2, work_area, [])
+        assert fsm.state != MikuState.DANCE_MIKU
+
+    # Enabling dancing while music is active starts dancing; disabling stops immediately
+    fsm.set_dance_enabled(True)
+    assert fsm.state == MikuState.DANCE_MIKU
+    fsm.set_dance_enabled(False)
+    assert fsm.state == MikuState.IDLE

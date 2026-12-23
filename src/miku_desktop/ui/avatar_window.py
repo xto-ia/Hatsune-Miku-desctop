@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QContextMenuEvent, QCursor, QMouseEvent, QPain
 from PySide6.QtWidgets import QWidget
 
 from miku_desktop.assets.sprite_manager import SpriteManager
+from miku_desktop.audio.music_monitor import WasapiMusicMonitor
 from miku_desktop.audio.sound_manager import SoundManager
 from miku_desktop.config import AppConfig
 from miku_desktop.core.fsm import MikuFSM, MikuState
@@ -36,6 +37,7 @@ class AvatarWindow(QWidget):
         sound_manager: SoundManager,
         window_provider: WindowProvider,
         zorder_manager: ZOrderManager,
+        music_monitor: WasapiMusicMonitor | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -44,6 +46,8 @@ class AvatarWindow(QWidget):
         self._audio = sound_manager
         self._win_provider = window_provider
         self._zorder = zorder_manager
+        self._music_monitor = music_monitor
+        self._last_music_playing: bool = False
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -77,6 +81,7 @@ class AvatarWindow(QWidget):
             miku_width=w,
             miku_height=h,
             sit_only_mode=config.sit_only_mode,
+            dance_enabled=config.dance_enabled,
             sit_hips_ratio=self._sprites.sit_hips_ratio,
             zones=zones,
         )
@@ -133,6 +138,21 @@ class AvatarWindow(QWidget):
         except Exception:
             return set()
 
+    def _sync_music_monitor_pause(self) -> None:
+        if self._music_monitor is None:
+            return
+        self._music_monitor.set_volume_threshold_pct(self._config.dance_volume_threshold)
+        should_pause = (
+            not self._config.enabled
+            or self._config.sit_only_mode
+            or not self._config.dance_enabled
+            or self.fsm.state == MikuState.HIDDEN_FULLSCREEN
+        )
+        self._music_monitor.set_paused(should_pause)
+        if should_pause and self._last_music_playing:
+            self._last_music_playing = False
+            self.fsm.set_music_playing(False)
+
     def start(self) -> None:
         if self._config.enabled:
             self.show()
@@ -140,12 +160,17 @@ class AvatarWindow(QWidget):
             self._tick_timer.start(self.ACTIVE_TICK_MS)
             self._fs_timer.start(self.FULLSCREEN_POLL_MS)
             self._sync_zorder(force=True)
+            self._sync_music_monitor_pause()
         else:
             self.stop_and_hide()
 
     def stop_and_hide(self) -> None:
         self._tick_timer.stop()
         self._fs_timer.stop()
+        if self._music_monitor is not None:
+            self._music_monitor.set_paused(True)
+        self._last_music_playing = False
+        self.fsm.set_music_playing(False)
         self.hide()
 
     def apply_config(self, cfg: AppConfig) -> None:
@@ -155,6 +180,9 @@ class AvatarWindow(QWidget):
         self._audio.set_volume(cfg.volume)
         self._audio.set_muted(cfg.muted)
         self.fsm.set_sit_only_mode(cfg.sit_only_mode)
+        self.fsm.set_dance_enabled(cfg.dance_enabled)
+        if self._music_monitor is not None:
+            self._music_monitor.set_volume_threshold_pct(cfg.dance_volume_threshold)
         self.fsm.set_zones(
             ZoneSettings(
                 full_screen=cfg.zone_full_screen,
@@ -183,6 +211,7 @@ class AvatarWindow(QWidget):
             if not self._fs_timer.isActive():
                 self._fs_timer.start(self.FULLSCREEN_POLL_MS)
             self._sync_zorder(force=True)
+            self._sync_music_monitor_pause()
             self.update()
         else:
             self.stop_and_hide()
@@ -222,6 +251,7 @@ class AvatarWindow(QWidget):
             return
         if self.fsm.state == MikuState.HIDDEN_FULLSCREEN:
             self._tick_timer.stop()
+            self._sync_music_monitor_pause()
             self.hide()
         else:
             self.move(int(round(self.fsm.x)), int(round(self.fsm.y)))
@@ -229,11 +259,14 @@ class AvatarWindow(QWidget):
             self._last_tick_time = time.perf_counter()
             self._tick_timer.start(self.ACTIVE_TICK_MS)
             self._sync_zorder(force=True)
+            self._sync_music_monitor_pause()
 
     def _get_windows_for_tick(self, now: float) -> list[WindowSnapshot]:
-        # Fast path: when sitting on a window, only query that single HWND
+        # Fast path: when sitting or dancing on a window, only query that single HWND
         if self.fsm.target_window_hwnd is not None and self.fsm.state in (
             MikuState.SIT_WINDOW,
+            MikuState.STAND_UP,
+            MikuState.DANCE_MIKU,
             MikuState.TRACK_MOUSE,
             MikuState.TRACK_MOUSE_SIT,
             MikuState.GREET,
@@ -298,6 +331,18 @@ class AvatarWindow(QWidget):
             return
 
         self._set_high_fps(self.fsm.state == MikuState.FALL)
+
+        if self._music_monitor is not None:
+            music_now = self._music_monitor.is_music_playing
+            if music_now != self._last_music_playing:
+                self._last_music_playing = music_now
+                m_ev = self.fsm.set_music_playing(music_now)
+                if m_ev.state_changed:
+                    self._anim_frame_idx = 0
+                    self._anim_accum = 0.0
+                if m_ev.zorder_changed:
+                    self._sync_zorder(force=True)
+                    self._last_zorder_check = now
 
         work_area = self._win_provider.get_work_area()
         windows = self._get_windows_for_tick(now)

@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from miku_desktop.assets.sprite_manager import SpriteManager
+from miku_desktop.audio.music_monitor import WasapiMusicMonitor
 from miku_desktop.audio.sound_manager import SoundManager
 from miku_desktop.config import AppConfig, load_config, save_config
 from miku_desktop.paths import get_audio_dir, get_config_path, get_icons_dir, get_sprites_dir
@@ -62,6 +63,7 @@ def main() -> int:
         device_pixel_ratio=dpi_scale or 1.0,
     )
     sound_manager = SoundManager(get_audio_dir(), volume=config.volume, muted=config.muted)
+    music_monitor = WasapiMusicMonitor(volume_threshold_pct=config.dance_volume_threshold)
     window_tracker = Win32WindowTracker(dpi_scale=dpi_scale)
     zorder_manager = ZOrderManager()
 
@@ -71,6 +73,7 @@ def main() -> int:
         sound_manager=sound_manager,
         window_provider=window_tracker,
         zorder_manager=zorder_manager,
+        music_monitor=music_monitor,
     )
 
     icon_path = get_icons_dir() / "tray_39.png"
@@ -114,6 +117,8 @@ def main() -> int:
             volume=cur.volume,
             muted=cur.muted,
             sit_only_mode=cur.sit_only_mode,
+            dance_enabled=cur.dance_enabled,
+            dance_volume_threshold=cur.dance_volume_threshold,
             autostart=cur.autostart,
             zone_full_screen=cur.zone_full_screen,
             zone_left_enabled=cur.zone_left_enabled,
@@ -127,6 +132,7 @@ def main() -> int:
 
     def on_quit() -> None:
         hooks.stop()
+        music_monitor.stop()
         zone_overlay.hide_all()
         avatar.stop_and_hide()
         tray.hide()
@@ -152,10 +158,12 @@ def main() -> int:
     hooks.start()
     tray.show()
     avatar.start()
+    music_monitor.start()
 
     try:
         return app.exec()
     finally:
+        music_monitor.stop()
         if sys.platform == "win32" and mutex_handle:
             ctypes.windll.kernel32.CloseHandle(mutex_handle)
 

@@ -71,8 +71,8 @@
     },
     "dance_miku": {
       "file": "dance_miku.png",
-      "frames": 12,
-      "fps": 16,
+      "frames": 16,
+      "fps": 13,
       "loop": true
     },
     "special_leek": {

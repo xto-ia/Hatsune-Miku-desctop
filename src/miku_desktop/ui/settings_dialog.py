@@ -30,11 +30,18 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSlider,
     QSpinBox,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from miku_desktop.config import AppConfig, DEFAULT_ZONE_PCT, MIN_ZONE_PCT
+from miku_desktop.config import (
+    AppConfig,
+    DEFAULT_ZONE_PCT,
+    MAX_DANCE_VOLUME_THRESHOLD,
+    MIN_DANCE_VOLUME_THRESHOLD,
+    MIN_ZONE_PCT,
+)
 from miku_desktop.paths import get_fonts_dir, get_ui_dir
 
 _LOADED_FONT_FAMILY: str | None = None
@@ -115,6 +122,35 @@ QPushButton#TitleButton:pressed {{
     border-left: 2px solid #4F453E;
     border-right: 2px solid #F7F4EE;
     border-bottom: 2px solid #F7F4EE;
+}}
+QPushButton#GearButton {{
+    background-color: #D4D0C8;
+    min-width: 24px;
+    max-width: 24px;
+    min-height: 24px;
+    max-height: 24px;
+    padding: 0px;
+    border-top: 2px solid #F7F4EE;
+    border-left: 2px solid #F7F4EE;
+    border-right: 2px solid #4F453E;
+    border-bottom: 2px solid #4F453E;
+    border-radius: 0px;
+}}
+QPushButton#GearButton:hover {{
+    background-color: #DDD9D1;
+}}
+QPushButton#GearButton:pressed {{
+    background-color: #C9C4BA;
+    border-top: 2px solid #4F453E;
+    border-left: 2px solid #4F453E;
+    border-right: 2px solid #F7F4EE;
+    border-bottom: 2px solid #F7F4EE;
+}}
+QLabel#PageHeaderLabel {{
+    color: #2B211C;
+    font-family: "{font_family}", "MS Sans Serif", sans-serif;
+    font-size: 16px;
+    font-weight: bold;
 }}
 QLabel {{
     color: #2B211C;
@@ -346,6 +382,63 @@ def _build_win95_close_icon(color: str = "#2B211C") -> QIcon:
     return QIcon(pm)
 
 
+def _build_win95_gear_icon(color: str = "#2B211C") -> QIcon:
+    """Create a crisp 14x14 pixel-art gear icon matching the Win95 retro style."""
+    pattern = [
+        "     XX     ",
+        "  X  XX  X  ",
+        " XXX XX XXX ",
+        "  XXXXXXXX  ",
+        "  XX    XX  ",
+        "XXXX    XXXX",
+        "XXXX    XXXX",
+        "  XX    XX  ",
+        "  XXXXXXXX  ",
+        " XXX XX XXX ",
+        "  X  XX  X  ",
+        "     XX     ",
+    ]
+    pm = QPixmap(14, 14)
+    pm.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pm)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(color))
+    ox, oy = 1, 1
+    for row_idx, row in enumerate(pattern):
+        for col_idx, ch in enumerate(row):
+            if ch == "X":
+                painter.drawRect(ox + col_idx, oy + row_idx, 1, 1)
+    painter.end()
+    return QIcon(pm)
+
+
+def _build_win95_back_icon(color: str = "#2B211C") -> QIcon:
+    """Create a crisp pixel-art left arrow glyph for the Back button."""
+    pattern = [
+        "    XX    ",
+        "   XXX    ",
+        "  XXXX    ",
+        " XXXXXXXXX",
+        "XXXXXXXXXX",
+        " XXXXXXXXX",
+        "  XXXX    ",
+        "   XXX    ",
+        "    XX    ",
+    ]
+    pm = QPixmap(12, 12)
+    pm.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pm)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(color))
+    ox, oy = 1, 1
+    for row_idx, row in enumerate(pattern):
+        for col_idx, ch in enumerate(row):
+            if ch == "X":
+                painter.drawRect(ox + col_idx, oy + row_idx, 1, 1)
+    painter.end()
+    return QIcon(pm)
+
+
 class Win95TitleBar(QWidget):
     """Draggable Windows 95-style custom title bar."""
 
@@ -568,8 +661,13 @@ class SettingsDialog(QDialog):
         bf_layout.addWidget(self.banner_label)
         root.addWidget(banner_frame)
 
-        # Main two-column body: dashed settings groups on left, pastel Miku stage on right
-        body = QHBoxLayout()
+        # Swappable logical pages inside the same Win95 window shell
+        # (Title bar, top pastel banner, and bottom blinkies strip stay constant)
+        self.page_stack = QStackedWidget()
+
+        # --- Page 0: Main settings page (left controls + right Miku stage) ---
+        self.main_page = QWidget()
+        body = QHBoxLayout(self.main_page)
         body.setContentsMargins(8, 0, 8, 0)
         body.setSpacing(10)
 
@@ -600,6 +698,17 @@ class SettingsDialog(QDialog):
         b_layout.addWidget(self.enabled_checkbox)
         b_layout.addWidget(self.sit_only_checkbox)
         b_layout.addWidget(self.autostart_checkbox)
+
+        # Small gear icon button in top-right of Behavior group -> opens Advanced Behavior Settings page
+        self.advanced_behavior_button = QPushButton(behavior_group)
+        self.advanced_behavior_button.setObjectName("GearButton")
+        self.advanced_behavior_button.setIcon(_build_win95_gear_icon())
+        self.advanced_behavior_button.setIconSize(QSize(14, 14))
+        self.advanced_behavior_button.setToolTip("Advanced Behavior Settings")
+        self.advanced_behavior_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.advanced_behavior_button.move(258, 20)
+        self.advanced_behavior_button.clicked.connect(self.show_advanced_behavior_page)
+
         controls_col.addWidget(behavior_group)
 
         # Group 2: Scale
@@ -709,9 +818,8 @@ class SettingsDialog(QDialog):
             (scale_group, "icon_scale.gif", 13, 4),
             (audio_group, "icon_audio.gif", 13, 3),
             (zone_group, "icon_zones.gif", 12, 4),
-            # Right-side open space sparkles
-            (behavior_group, "mini_star_yellow.gif", 262, 24),
-            (behavior_group, "mini_sparkle_lav.gif", 246, 46),
+            # Right-side open space sparkles (positioned cleanly below the gear button in Behavior)
+            (behavior_group, "mini_sparkle_lav.gif", 246, 50),
             (behavior_group, "mini_heart_pink.gif", 264, 62),
             (behavior_group, "mini_star_blue.gif", 248, 76),
             (scale_group, "mini_sparkle_lav.gif", 196, 26),
@@ -809,7 +917,103 @@ class SettingsDialog(QDialog):
         self.gif_label.move(-74, stage_h - gif_h - 10)
 
         body.addWidget(stage_frame)
-        root.addLayout(body)
+        self.page_stack.addWidget(self.main_page)
+
+        # --- Page 1: Advanced Behavior Settings (replaces main body inside same Win95 shell) ---
+        self.advanced_behavior_page = QWidget()
+        adv_layout = QVBoxLayout(self.advanced_behavior_page)
+        adv_layout.setContentsMargins(8, 2, 8, 2)
+        adv_layout.setSpacing(10)
+
+        # Top navigation row: Back button + section heading
+        nav_row = QHBoxLayout()
+        nav_row.setContentsMargins(0, 0, 0, 0)
+        nav_row.setSpacing(10)
+
+        self.back_button = QPushButton("Back")
+        self.back_button.setIcon(_build_win95_back_icon())
+        self.back_button.setIconSize(QSize(12, 12))
+        self.back_button.setMinimumWidth(82)
+        self.back_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.back_button.clicked.connect(self.show_main_page)
+
+        self.advanced_title_label = QLabel("Advanced Behavior Settings")
+        self.advanced_title_label.setObjectName("PageHeaderLabel")
+
+        nav_row.addWidget(self.back_button)
+        nav_row.addWidget(self.advanced_title_label, 1)
+        adv_layout.addLayout(nav_row)
+
+        # Dashed Win95 group box for Dance & Music Detection
+        dance_group = QGroupBox("Dancing && Music Detection")
+        d_layout = QVBoxLayout(dance_group)
+        d_layout.setContentsMargins(14, 12, 14, 14)
+        d_layout.setSpacing(10)
+
+        self.dance_enabled_checkbox = QCheckBox("Allow dancing")
+        self.dance_enabled_checkbox.toggled.connect(self._on_changed)
+        d_layout.addWidget(self.dance_enabled_checkbox)
+
+        dance_desc = QLabel("When disabled, Miku will not react to background music or dance at all.")
+        dance_desc.setObjectName("SubLabel")
+        dance_desc.setWordWrap(True)
+        d_layout.addWidget(dance_desc)
+
+        d_layout.addSpacing(4)
+
+        thresh_top = QHBoxLayout()
+        thresh_top.addWidget(QLabel("Dance volume threshold"))
+        thresh_top.addStretch()
+        self.dance_threshold_value_label = QLabel("35%")
+        self.dance_threshold_value_label.setObjectName("ValueLabel")
+        self.dance_threshold_value_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        thresh_top.addWidget(self.dance_threshold_value_label)
+        d_layout.addLayout(thresh_top)
+
+        self.dance_threshold_slider = QSlider(Qt.Orientation.Horizontal)
+        self.dance_threshold_slider.setRange(MIN_DANCE_VOLUME_THRESHOLD, MAX_DANCE_VOLUME_THRESHOLD)
+        self.dance_threshold_slider.setSingleStep(1)
+        self.dance_threshold_slider.setPageStep(5)
+        self.dance_threshold_slider.valueChanged.connect(self._on_changed)
+        d_layout.addWidget(self.dance_threshold_slider)
+
+        thresh_hint = QLabel(
+            "Minimum bass loudness (% of PC volume) required to trigger dancing. "
+            "Beats quieter than this threshold are ignored."
+        )
+        thresh_hint.setObjectName("SubLabel")
+        thresh_hint.setWordWrap(True)
+        d_layout.addWidget(thresh_hint)
+
+        # Matching retro pixel icons & mini sparkles on the Advanced Behavior group box
+        adv_decors: list[tuple[QWidget, str, int, int]] = [
+            (dance_group, "icon_audio.gif", 13, 3),
+            (dance_group, "mini_star_yellow.gif", 512, 22),
+            (dance_group, "mini_sparkle_lav.gif", 494, 24),
+            (dance_group, "mini_heart_pink.gif", 476, 22),
+        ]
+        for host_group, filename, dx, dy in adv_decors:
+            sp = stickers_dir / filename
+            if not sp.exists():
+                continue
+            dlbl = QLabel(host_group)
+            dlbl.setStyleSheet("background: transparent; border: none;")
+            dlbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            dmv = QMovie(str(sp), parent=dlbl)
+            dmv.jumpToFrame(0)
+            dsz = dmv.currentPixmap().size()
+            if dsz.isValid():
+                dlbl.setFixedSize(dsz)
+            dlbl.setMovie(dmv)
+            dlbl.move(dx, dy)
+            self._movies.append(dmv)
+
+        adv_layout.addWidget(dance_group)
+        adv_layout.addStretch(1)
+
+        self.page_stack.addWidget(self.advanced_behavior_page)
+        self.page_stack.setCurrentWidget(self.main_page)
+        root.addWidget(self.page_stack)
 
         # Bottom seamless marquee of animated blinkies aligned flush with title bar width
         marquee_frame = QFrame()
@@ -847,7 +1051,25 @@ class SettingsDialog(QDialog):
         self.zone_left_spin.setValue(config.zone_left_pct)
         self.zone_right_spin.setValue(config.zone_right_pct)
         self._update_zone_controls_enabled(config)
+
+        self.dance_enabled_checkbox.setChecked(config.dance_enabled)
+        self.dance_threshold_slider.setValue(config.dance_volume_threshold)
+        self.dance_threshold_value_label.setText(f"{config.dance_volume_threshold}%")
+        self.dance_threshold_slider.setEnabled(config.dance_enabled)
+        self.dance_threshold_value_label.setEnabled(config.dance_enabled)
         self._updating_ui = False
+
+    def show_advanced_behavior_page(self) -> None:
+        """Switch in-window view to Advanced Behavior Settings."""
+        if self.zone_edit_button.isChecked():
+            self.zone_edit_button.setChecked(False)
+        self.page_stack.setCurrentWidget(self.advanced_behavior_page)
+        self.title_bar.title_label.setText("Advanced Behavior Settings")
+
+    def show_main_page(self) -> None:
+        """Return in-window view to the main settings page."""
+        self.page_stack.setCurrentWidget(self.main_page)
+        self.title_bar.title_label.setText("Miku Desktop.exe")
 
     def _update_zone_controls_enabled(self, config: AppConfig) -> None:
         is_zoned = not config.zone_full_screen
@@ -895,10 +1117,12 @@ class SettingsDialog(QDialog):
         scale_pct = self.scale_slider.value()
         vol_pct = self.volume_slider.value()
         muted = self.mute_button.isChecked()
+        dance_thresh = self.dance_threshold_slider.value()
 
         self.scale_value_label.setText(f"{scale_pct}%")
         self.volume_value_label.setText(f"{vol_pct}%")
         self.mute_button.setText("Muted" if muted else "Sound")
+        self.dance_threshold_value_label.setText(f"{dance_thresh}%")
 
         self._config = AppConfig(
             enabled=self.enabled_checkbox.isChecked(),
@@ -906,6 +1130,8 @@ class SettingsDialog(QDialog):
             volume=vol_pct / 100.0,
             muted=muted,
             sit_only_mode=self.sit_only_checkbox.isChecked(),
+            dance_enabled=self.dance_enabled_checkbox.isChecked(),
+            dance_volume_threshold=dance_thresh,
             autostart=self.autostart_checkbox.isChecked(),
             zone_full_screen=self.zone_fullscreen_checkbox.isChecked(),
             zone_left_enabled=self.zone_left_checkbox.isChecked(),
@@ -937,6 +1163,7 @@ class SettingsDialog(QDialog):
         self.blinkie_marquee.pause()
         if self.zone_edit_button.isChecked():
             self.zone_edit_button.setChecked(False)
+        self.show_main_page()
         super().hideEvent(event)
 
     def closeEvent(self, event: QCloseEvent) -> None:
@@ -945,6 +1172,7 @@ class SettingsDialog(QDialog):
         self.blinkie_marquee.pause()
         if self.zone_edit_button.isChecked():
             self.zone_edit_button.setChecked(False)
+        self.show_main_page()
         super().closeEvent(event)
 
     @property

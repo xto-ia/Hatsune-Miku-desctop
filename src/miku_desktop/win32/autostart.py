@@ -13,8 +13,9 @@ RUN_VALUE_NAME = "MikuDesktop"
 
 def build_startup_command() -> str:
     """Build the command line that launches Miku Desktop silently on login."""
-    if getattr(sys, "frozen", False):
-        return f'"{Path(sys.executable).resolve()}"'
+    if getattr(sys, "frozen", False) or "__compiled__" in globals():
+        # sys.argv[0] resolves to the real .exe path in both PyInstaller and Nuitka onefile
+        return f'"{Path(sys.argv[0]).resolve()}"'
 
     base_dir = get_base_dir()
     main_script = (base_dir / "main.py").resolve()

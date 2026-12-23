@@ -6,6 +6,10 @@ __pycache__/
 .eggs/
 build/
 dist/
+dist_pyinstaller/
+dist_nuitka/
+dist_standalone/
+*.spec
 .venv/
 venv/
 
@@ -34,3 +38,6 @@ raw_models/
 
 # Local user config
 config.json
+
+# itch.io promotional / icon build assets
+itch_assets/

@@ -10,10 +10,13 @@ APP_NAME = "MikuDesktop"
 
 
 def get_base_dir() -> Path:
-    """Return project root or PyInstaller _MEIPASS bundle directory."""
+    """Return project root, PyInstaller _MEIPASS, or Nuitka bundle directory."""
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
         return Path(meipass)
+    if "__compiled__" in globals():
+        # In Nuitka standalone/onefile, miku_desktop/ sits directly in the bundle root
+        return Path(__file__).resolve().parents[1]
     # src/miku_desktop/paths.py -> project root is 3 levels up
     return Path(__file__).resolve().parents[2]
 

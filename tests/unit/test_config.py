@@ -14,18 +14,28 @@ def test_default_config_values() -> None:
     assert cfg.volume == 0.7
     assert cfg.muted is False
     assert cfg.sit_only_mode is False
+    assert cfg.dance_enabled is True
+    assert cfg.dance_volume_threshold == 35
+    assert cfg.autostart is False
+    assert cfg.zone_full_screen is False
+    assert cfg.zone_left_enabled is True
+    assert cfg.zone_right_enabled is True
+    assert cfg.zone_left_pct == 25
+    assert cfg.zone_right_pct == 25
     assert cfg.last_x is None
     assert cfg.last_y is None
 
 
 def test_config_clamps_out_of_range_values() -> None:
-    cfg = AppConfig(scale=5.0, volume=-0.5)
+    cfg = AppConfig(scale=5.0, volume=-0.5, dance_volume_threshold=150)
     assert cfg.scale == 2.0
     assert cfg.volume == 0.0
+    assert cfg.dance_volume_threshold == 100
 
-    cfg_low = AppConfig(scale=0.1, volume=3.0)
+    cfg_low = AppConfig(scale=0.1, volume=3.0, dance_volume_threshold=-20)
     assert cfg_low.scale == 0.5
     assert cfg_low.volume == 1.0
+    assert cfg_low.dance_volume_threshold == 0
 
 
 def test_save_and_load_roundtrip(tmp_path: Path) -> None:
@@ -36,6 +46,8 @@ def test_save_and_load_roundtrip(tmp_path: Path) -> None:
         volume=0.45,
         muted=True,
         sit_only_mode=True,
+        dance_enabled=False,
+        dance_volume_threshold=62,
         last_x=320,
         last_y=880,
     )
