@@ -136,3 +136,38 @@ def test_narrow_5_percent_zone_allows_walking_and_dropping_inside(work_area: Rec
     for _ in range(80):
         fsm2.update(0.05, work_area, [])
     assert is_x_in_allowed_zone(fsm2.x, 200, work_area, zones) is True
+
+
+def test_dancing_miku_dropped_in_center_does_not_return_until_music_stops(work_area: Rect) -> None:
+    zones = ZoneSettings(full_screen=False, left_enabled=True, right_enabled=True, left_pct=25, right_pct=25)
+    fsm = MikuFSM(x=100.0, y=work_area.bottom - 160, miku_width=160, miku_height=160, zones=zones, rng=random.Random(11))
+
+    # Start dancing in the left zone, then drag & drop Miku into the forbidden center
+    fsm.set_music_playing(True)
+    assert fsm.state == MikuState.DANCE_MIKU
+
+    fsm.on_drag_start()
+    fsm.on_drag_move(1050.0, work_area.bottom - 200.0)
+    fsm.on_drag_release(0.0, 0.0, work_area, [])
+
+    # Let her fall, land, and resume dancing in the center
+    for _ in range(40):
+        fsm.update(0.05, work_area, [])
+    assert fsm.state == MikuState.DANCE_MIKU
+    assert is_x_in_allowed_zone(fsm.x, 160, work_area, zones) is False
+
+    # Dance for 30 full seconds in the center: must NEVER trigger TURN_TO_WALK or leave center!
+    start_x = fsm.x
+    for _ in range(300):
+        fsm.update(0.1, work_area, [])
+        assert fsm.state == MikuState.DANCE_MIKU
+        assert fsm._center_return_timer is None
+        assert fsm._returning_to_zone is False
+    assert abs(fsm.x - start_x) < 1e-3
+
+    # Once music stops, she stops dancing and returns cleanly to the nearest allowed zone
+    fsm.set_music_playing(False)
+    assert fsm.state == MikuState.IDLE
+    for _ in range(250):
+        fsm.update(0.1, work_area, [])
+    assert is_x_in_allowed_zone(fsm.x, 160, work_area, zones) is True

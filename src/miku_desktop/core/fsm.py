@@ -309,16 +309,21 @@ class MikuFSM:
         # Walking -> stop walking cleanly -> dance
         if self.state in (MikuState.WALK, MikuState.TURN_TO_WALK):
             self._returning_to_zone = False
+            self._center_return_timer = None
             self._queued_state = MikuState.DANCE_MIKU
             changed, zch = self._enter_state(MikuState.STOP_WALK)
             events.state_changed |= changed
             events.zorder_changed |= zch
             return
         if self.state == MikuState.STOP_WALK:
+            self._returning_to_zone = False
+            self._center_return_timer = None
             self._queued_state = MikuState.DANCE_MIKU
             return
 
         # Standing idle / mouse tracking -> dance immediately
+        self._returning_to_zone = False
+        self._center_return_timer = None
         self._queued_state = None
         changed, zch = self._enter_state(MikuState.DANCE_MIKU)
         events.state_changed |= changed
@@ -830,9 +835,14 @@ class MikuFSM:
             ):
                 self.body.y = float(work_area.bottom - self._current_anchor_height())
 
-            # Check whether Miku is outside allowed zones on the taskbar (moved or fallen to center)
+            # Check whether Miku is outside allowed zones on the taskbar (moved or fallen to center).
+            # Never interrupt dancing (or active music playback) to walk back; only return after music stops.
+            music_dance_active = (
+                self.state == MikuState.DANCE_MIKU
+                or (self._music_playing and self.dance_enabled and not self.sit_only_mode)
+            )
             if not self._returning_to_zone:
-                if is_x_in_allowed_zone(self.body.x, self.miku_width, work_area, self.zones):
+                if music_dance_active or is_x_in_allowed_zone(self.body.x, self.miku_width, work_area, self.zones):
                     self._center_return_timer = None
                 else:
                     if self._center_return_timer is None:
