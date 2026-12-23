@@ -412,3 +412,33 @@ def test_switching_from_music_to_video_with_bgm_stops_after_hold() -> None:
         det.feed_pcm_mono(ch, sr, t)
         t += dt
     assert det.is_music_playing is False
+
+
+def test_4800hz_60ms_fused_block_api_matches_accuracy_and_idle_flag() -> None:
+    """Verify 4.8 kHz 3-filter fast path + 60 ms cadence + zero-copy streaming block API."""
+    det = BeatDetector()
+    sr = 4800
+    dt = 0.06
+    t = 0.0
+    assert det.is_idle_silent is True
+
+    trig_t = None
+    for _ in range(30):  # 1.8s
+        mono = _make_kick_chunk(t, dt, sr, beat_period=60.0 / 135.0)
+        # Feed scaled 2x (like stereo L+R) and recover via scale=0.5
+        det.begin_block(sr)
+        det.accumulate_iter((x * 2.0 for x in mono), track_peak=True)
+        on = det.finish_block(t, scale=0.5)
+        if on and trig_t is None:
+            trig_t = t
+        t += dt
+    assert trig_t is not None and trig_t <= 1.2
+    assert det.is_music_playing is True
+    assert det.is_idle_silent is False
+
+    # Abrupt silence stops immediately and re-arms is_idle_silent for kernel event sleep
+    for _ in range(5):  # 0.30s silence
+        det.feed_silence(t)
+        t += dt
+    assert det.is_music_playing is False
+    assert det.is_idle_silent is True
