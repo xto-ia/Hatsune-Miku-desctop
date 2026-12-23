@@ -60,7 +60,7 @@ def test_settings_dialog_emits_updated_config(qtbot) -> None:
 
     # Dance volume threshold slider and Allow dancing checkbox emit updated config
     assert dlg.dance_enabled_checkbox.isChecked() is True
-    assert dlg.dance_threshold_slider.value() == 35
+    assert dlg.dance_threshold_slider.value() == 25
     dlg.dance_threshold_slider.setValue(55)
     assert received[-1].dance_volume_threshold == 55
     assert dlg.dance_threshold_value_label.text() == "55%"

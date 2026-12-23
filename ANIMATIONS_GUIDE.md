@@ -38,7 +38,7 @@
 | `jump_to_window` | 4 | 14 | Ні | Стрибок на вікно |
 | `jump_off_window` | 4 | 14 | Ні | Використовує `jump_to_window.png` |
 | `greet` | 8 | 14 | Ні | Привітання правою рукою при кліку ЛКМ |
-| `dance_miku` | 16 | 13 | Так | Танець *"I'm thinking Miku"* (хвилеподібний рух стегнами, колінами з 2-кістковим IK, корпусом, головою та хвостиками, руки за спиною; за референсом `angai313-miku.gif`) |
+| `dance_miku` | 16 | 13 | Так | Танець *"I'm thinking Miku"* (хвилеподібний рух стегнами, колінами з точним 3D 2-кістковим IK і фіксованими ступнями, розкриттям спідниці, корпусом, головою та хвостиками, руки за спиною; за референсом `angai313-miku.gif`) |
 | `special_leek` | 8 | 14 | Так | Тримає 3D-цибулину-порей у правій руці та махає нею |
 | `sleep` | 6 | 6 | Так | Спить сидячи, злегка схиливши голову |
 | `track_mouse` | 15 | 24 | Ні | **Сітка 5×3** (стоячи: 5 колонок по горизонталі × 3 рядки по вертикалі) |
@@ -62,9 +62,13 @@
 ## 4. Як додати або оновити анімацію
 
 1. Відредагуй пози/кадри в [tools/render_diva_f_miku.py](tools/render_diva_f_miku.py) (функція `apply_pose()`).
-2. Запусти пакетний рендер у Blender 5.3:
+2. Запусти пакетний рендер у Blender 5.3 (усі анімації або одну конкретну через `-- --only <name>`):
    ```powershell
+   # Усі анімації
    & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --python tools/render_diva_f_miku.py
+
+   # Лише одна анімація (наприклад, dance_miku)
+   & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" -b --python tools/render_diva_f_miku.py -- --only dance_miku
    ```
 3. Скрипт автоматично збере всі PNG спрайт-листи у `assets/sprites/` та оновить `assets/sprites/animations.json`.
 4. Перевір візуально спрайт-лист та прожени тести:

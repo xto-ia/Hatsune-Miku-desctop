@@ -15,7 +15,7 @@ def test_default_config_values() -> None:
     assert cfg.muted is False
     assert cfg.sit_only_mode is False
     assert cfg.dance_enabled is True
-    assert cfg.dance_volume_threshold == 35
+    assert cfg.dance_volume_threshold == 25
     assert cfg.autostart is False
     assert cfg.zone_full_screen is False
     assert cfg.zone_left_enabled is True

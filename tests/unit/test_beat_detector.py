@@ -127,13 +127,13 @@ def test_beat_returning_within_5_seconds_keeps_dancing() -> None:
 
 
 def test_quiet_background_music_below_volume_threshold_is_ignored() -> None:
-    det = BeatDetector()  # default threshold = 35%
+    det = BeatDetector()  # default threshold = 25%
     sr = 6000
     dt = 0.04
     t = 0.0
-    # Quiet background beat from a video (kick_amp=0.06 -> bass RMS well below 35% threshold)
+    # Quiet background beat from a video (kick_amp=0.035 -> bass RMS well below 25% threshold)
     for _ in range(90):
-        chunk = _make_kick_chunk(t, dt, sr, beat_period=0.45, base_amp=0.015, kick_amp=0.06)
+        chunk = _make_kick_chunk(t, dt, sr, beat_period=0.45, base_amp=0.008, kick_amp=0.035)
         det.feed_pcm_mono(chunk, sr, t)
         t += dt
     assert det.is_music_playing is False
@@ -141,7 +141,7 @@ def test_quiet_background_music_below_volume_threshold_is_ignored() -> None:
     # Lowering threshold to 10% allows the same quiet beat to trigger
     det.set_volume_threshold_pct(10)
     for _ in range(90):
-        chunk = _make_kick_chunk(t, dt, sr, beat_period=0.45, base_amp=0.015, kick_amp=0.06)
+        chunk = _make_kick_chunk(t, dt, sr, beat_period=0.45, base_amp=0.008, kick_amp=0.035)
         det.feed_pcm_mono(chunk, sr, t)
         t += dt
     assert det.is_music_playing is True
@@ -215,7 +215,7 @@ def test_tempogram_detects_multiple_musical_bpms() -> None:
 
 def test_dense_mastered_pop_with_continuous_bassline_triggers_music() -> None:
     """Real mastered music has a continuous sub-bassline + 8th notes + kicks (non-zero flux baseline)."""
-    det = BeatDetector()  # default 35% threshold
+    det = BeatDetector()  # default 25% threshold
     sr = 6000
     dt = 0.04
     bp = 60.0 / 135.0
@@ -341,7 +341,7 @@ def test_video_voiceover_over_loud_continuous_bgm_and_pauses_is_ignored() -> Non
     sr = 6000
     dt = 0.04
     for bgm_gain in (0.25, 0.38):  # -12 dB and -8 dB continuous pop BGM under narrator + 2s pauses
-        det = BeatDetector()  # default 35% threshold
+        det = BeatDetector()  # default 25% threshold
         chunks = _make_voice_over_bgm_chunks(14.0, sr, dt, bgm_gain=bgm_gain, seed=21, with_broll_pauses=True)
         for idx, ch in enumerate(chunks):
             assert det.feed_pcm_mono(ch, sr, idx * dt) is False, f"False trigger on voice+BGM gain={bgm_gain}"

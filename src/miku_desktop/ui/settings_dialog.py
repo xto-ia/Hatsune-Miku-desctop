@@ -947,24 +947,19 @@ class SettingsDialog(QDialog):
         # Dashed Win95 group box for Dance & Music Detection
         dance_group = QGroupBox("Dancing && Music Detection")
         d_layout = QVBoxLayout(dance_group)
-        d_layout.setContentsMargins(14, 12, 14, 14)
+        d_layout.setContentsMargins(14, 14, 14, 16)
         d_layout.setSpacing(10)
 
         self.dance_enabled_checkbox = QCheckBox("Allow dancing")
         self.dance_enabled_checkbox.toggled.connect(self._on_changed)
         d_layout.addWidget(self.dance_enabled_checkbox)
 
-        dance_desc = QLabel("When disabled, Miku will not react to background music or dance at all.")
-        dance_desc.setObjectName("SubLabel")
-        dance_desc.setWordWrap(True)
-        d_layout.addWidget(dance_desc)
-
-        d_layout.addSpacing(4)
+        d_layout.addSpacing(6)
 
         thresh_top = QHBoxLayout()
         thresh_top.addWidget(QLabel("Dance volume threshold"))
         thresh_top.addStretch()
-        self.dance_threshold_value_label = QLabel("35%")
+        self.dance_threshold_value_label = QLabel("25%")
         self.dance_threshold_value_label.setObjectName("ValueLabel")
         self.dance_threshold_value_label.setAlignment(Qt.AlignmentFlag.AlignRight)
         thresh_top.addWidget(self.dance_threshold_value_label)
@@ -976,14 +971,6 @@ class SettingsDialog(QDialog):
         self.dance_threshold_slider.setPageStep(5)
         self.dance_threshold_slider.valueChanged.connect(self._on_changed)
         d_layout.addWidget(self.dance_threshold_slider)
-
-        thresh_hint = QLabel(
-            "Minimum bass loudness (% of PC volume) required to trigger dancing. "
-            "Beats quieter than this threshold are ignored."
-        )
-        thresh_hint.setObjectName("SubLabel")
-        thresh_hint.setWordWrap(True)
-        d_layout.addWidget(thresh_hint)
 
         # Matching retro pixel icons & mini sparkles on the Advanced Behavior group box
         adv_decors: list[tuple[QWidget, str, int, int]] = [

@@ -43,7 +43,7 @@ class BeatDetectorConfig:
     voice_high_hz: float = 2200.0
 
     # User volume threshold (0..100% of PC audio scale)
-    volume_threshold_pct: int = 35
+    volume_threshold_pct: int = 25
 
     # Rate-independent time-based analysis window (~0.85–1.0s startup at 16..25 Hz)
     window_sec: float = 1.12               # sliding analysis window duration (seconds)
